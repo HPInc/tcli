@@ -8,9 +8,7 @@ go build -o bin/tcli \
 -ldflags "-s -w" cmd/main.go
 
 # use a minimal alpine image
-FROM alpine:3.24.4
-
-RUN apk update && apk upgrade zlib
+FROM alpine:3.25.0
 
 # make tcli available in path
 COPY --from=builder /go/src/tcli/bin/tcli /usr/local/bin/tcli
