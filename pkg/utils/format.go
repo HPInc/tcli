@@ -4,8 +4,8 @@
 package utils
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -19,68 +19,60 @@ const (
 	varParams = "$params"
 )
 
-func DoFormat(bytes []byte, v common.Values, f string, trace bool) {
-	var i gojq.Iter
-	// check if variables processing needed
-	if strings.Contains(f, varParams) {
-		i = getIterWithVariables(bytes, v, f)
-	} else {
-		i = getIter(bytes, f)
+// DoFormat writes formatted output and exits on error.
+func DoFormat(data []byte, v common.Values, expression string, trace bool) {
+	if err := WriteFormat(data, v, expression, trace); err != nil {
+		log.Fatalln(err)
 	}
-	printFormat(i, trace)
 }
 
-// run gojq without variables, return iterator
-func getIter(bytes []byte, f string) gojq.Iter {
-	query, err := gojq.Parse(f)
+// WriteFormat writes jq results to stdout and copies them to stderr when tracing.
+func WriteFormat(data []byte, v common.Values, expression string, trace bool) error {
+	query, err := gojq.Parse(expression)
 	if err != nil {
-		log.Fatalln(err)
+		return err
 	}
-	out, err := unmarshalAny(bytes)
+	var options []gojq.CompilerOption
+	var variables []any
+	if strings.Contains(expression, varParams) {
+		options = append(options, gojq.WithVariables([]string{varParams}))
+		variables = append(variables, mapJsonParams(v))
+	}
+	code, err := gojq.Compile(query, options...)
 	if err != nil {
-		log.Fatalln(err)
+		return err
 	}
-	return query.Run(out)
+	var input any
+	if err := json.Unmarshal(data, &input); err != nil {
+		return err
+	}
+	return printFormat(code.Run(input, variables...), trace)
 }
 
-// apply variables and run gojq, return iterator
-func getIterWithVariables(bytes []byte, v common.Values, f string) gojq.Iter {
-	query, err := gojq.Parse(f)
-	if err != nil {
-		log.Fatalln(err)
-	}
-	code, err := gojq.Compile(
-		query,
-		gojq.WithVariables([]string{
-			"$params",
-		}),
-	)
-	if err != nil {
-		log.Fatalln(err)
-	}
-	out, err := unmarshalAny(bytes)
-	if err != nil {
-		log.Fatalln(err)
-	}
-	return code.Run(out, mapJsonParams(v))
-}
-
-func printFormat(iter gojq.Iter, trace bool) {
+func printFormat(iter gojq.Iter, trace bool) error {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
 	for {
 		v, ok := iter.Next()
 		if !ok {
-			break
+			return nil
 		}
 		if err, ok := v.(error); ok {
-			if err, ok := err.(*gojq.HaltError); ok && err.Value() == nil {
-				break
+			if halt, ok := err.(*gojq.HaltError); ok && halt.Value() == nil {
+				return nil
 			}
-			log.Fatalln(err)
+			return err
 		}
-		str := common.GetJsonString(v)
-		fmt.Printf("%s", str)
+		buffer.Reset()
+		if err := encoder.Encode(v); err != nil {
+			return err
+		}
+		if _, err := os.Stdout.Write(buffer.Bytes()); err != nil {
+			return err
+		}
 		if trace {
-			fmt.Fprintf(os.Stderr, "%s", str)
+			_, _ = os.Stderr.Write(buffer.Bytes())
 		}
 	}
 }
@@ -96,11 +88,4 @@ func mapJsonParams(i common.Values) map[string]any {
 		}
 	}
 	return r
-}
-
-// helper method to specifically unmarshal to an any
-func unmarshalAny(bytes []byte) (any, error) {
-	var result any
-	err := json.Unmarshal(bytes, &result)
-	return result, err
 }

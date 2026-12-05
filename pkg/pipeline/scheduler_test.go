@@ -506,3 +506,46 @@ steps:
 		t.Fatalf("on_failure = %v", got)
 	}
 }
+
+func TestValidateArgs(t *testing.T) {
+	expression := ".id == 1"
+	step := &Step{Name: "test", Command: "petstore list", Validate: expression}
+	args, err := BuildArgs(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-validate" && args[i+1] == expression {
+			return
+		}
+	}
+	t.Fatalf("missing validation argument: %v", args)
+}
+
+func TestValidateInheritanceAndPrecedence(t *testing.T) {
+	fallback := ".status_code == 200"
+	for _, tc := range []struct {
+		name   string
+		step   string
+		params map[string]any
+		want   string
+	}{
+		{name: "default", want: fallback},
+		{name: "step overrides default", step: ".id == 1", want: ".id == 1"},
+		{name: "params overrides both", step: ".id == 1", params: map[string]any{"validate": ".id == 2"}, want: ".id == 2"},
+		{name: "params overrides default", params: map[string]any{"validate": "false"}, want: "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			step := &Step{Name: "a", Command: "petstore list", Validate: tc.step, Params: tc.params}
+			mergeDefaults(step, &StepDefaults{Validate: &fallback})
+			args, err := BuildArgs(step)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(args, "|")
+			if strings.Count(joined, "-validate|") != 1 || !strings.Contains(joined, "-validate|"+tc.want) {
+				t.Fatalf("args=%v", args)
+			}
+		})
+	}
+}

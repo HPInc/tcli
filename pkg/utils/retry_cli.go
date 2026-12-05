@@ -5,11 +5,14 @@
 package utils
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/hpinc/tcli/internal/retry"
 	"github.com/hpinc/tcli/pkg/config"
 )
 
@@ -26,6 +29,8 @@ type Client struct {
 	Do         Do
 	MaxRetry   int64
 	StatusCode int
+	Validate   func(*http.Response) (bool, error)
+	Stop       <-chan struct{}
 }
 
 // no friction wrapper
@@ -76,6 +81,9 @@ func (c *Client) doRequest(url, method string, body io.Reader) (*http.Response, 
 
 // retry logic
 func (c *Client) RetriableDo(req *http.Request) (*http.Response, error) {
+	if c.Validate != nil {
+		return c.validatedDo(req)
+	}
 	logger := config.GetLogger()
 	logger.HttpRequest(req)
 	var i int64
@@ -87,16 +95,77 @@ func (c *Client) RetriableDo(req *http.Request) (*http.Response, error) {
 			}
 			req.Body = body
 		}
+		if i > 0 {
+			logger.Debugf("HTTP retry %d/%d", i, c.MaxRetry)
+		}
 		// #nosec G704 -- request target is intentionally provided by CLI input.
 		resp, err := c.HttpClient.Do(req)
 		if c.RetryWithBackoff(logger, i, resp, err) {
-			logger.Debugf("%d/%d\n", i, c.MaxRetry)
 			if resp != nil && resp.Body != nil {
 				_ = resp.Body.Close()
 			}
 			i++
 		} else {
 			return resp, err
+		}
+	}
+}
+
+// ErrValidationFailed indicates that the final response did not satisfy validation.
+var ErrValidationFailed = errors.New("response validation failed")
+
+// validatedDo uses one retry budget for transport errors, rate limits, and failed predicates.
+func (c *Client) validatedDo(req *http.Request) (*http.Response, error) {
+	logger := config.GetLogger()
+	logger.HttpRequest(req)
+	for i := int64(0); ; i++ {
+		if i > 0 {
+			if err := retry.CheckStop(c.Stop); err != nil {
+				return nil, err
+			}
+			if req.GetBody != nil {
+				body, err := req.GetBody()
+				if err != nil {
+					return nil, err
+				}
+				req.Body = body
+			} else if req.Body != nil && req.Body != http.NoBody {
+				return nil, errors.New("cannot retry request with a non-replayable body")
+			}
+		}
+		if i > 0 {
+			logger.Debugf("HTTP retry %d/%d", i, c.MaxRetry)
+		}
+		// #nosec G704 -- request target is intentionally provided by CLI input.
+		resp, err := c.HttpClient.Do(req)
+		canRetry := i < c.MaxRetry
+		rateLimited := resp != nil && resp.StatusCode == http.StatusTooManyRequests
+		if err != nil {
+			if !canRetry {
+				return resp, err
+			}
+		} else if !rateLimited || !canRetry {
+			// Validate a 429 only after its retries have been used.
+			valid, evalErr := c.Validate(resp)
+			if evalErr != nil {
+				return resp, evalErr
+			}
+			if valid {
+				return resp, nil
+			}
+			if !canRetry {
+				return resp, fmt.Errorf("%w after %d attempt(s)", ErrValidationFailed, i+1)
+			}
+		}
+		wait := time.Duration(i) * time.Second
+		if rateLimited {
+			wait = getRetryAfterHeaderValue(resp)
+		}
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if err := retry.Wait(wait, c.Stop); err != nil {
+			return nil, err
 		}
 	}
 }

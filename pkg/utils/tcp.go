@@ -15,6 +15,9 @@ import (
 // If all attempts fail, it returns false.
 func RetryWait(count int64, fn func() bool) bool {
 	for i := int64(1); i <= count; i++ {
+		if i > 1 {
+			config.GetLogger().Debugf("TCP retry %d/%d", i-1, count-1)
+		}
 		if fn() {
 			return true
 		}

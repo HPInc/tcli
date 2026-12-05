@@ -28,6 +28,7 @@ type Concurrency struct {
 // unset default can be distinguished from an explicit zero value (e.g.
 // `retryCount: 0` is not the same as "not specified").
 type StepDefaults struct {
+	Validate     *string `yaml:"validate,omitempty"`
 	Verbose      *bool   `yaml:"verbose,omitempty"`
 	IgnoreErrors *bool   `yaml:"ignoreErrors,omitempty"`
 	RetryCount   *int    `yaml:"retryCount,omitempty"`
@@ -61,6 +62,7 @@ type Step struct {
 	IgnoreErrors *bool   `yaml:"ignoreErrors,omitempty"`
 	StatusCode   string  `yaml:"statusCode,omitempty"`
 	Verbose      *bool   `yaml:"verbose,omitempty"`
+	Validate     string  `yaml:"validate,omitempty"`
 	BasePath     *string `yaml:"basePath,omitempty"`
 	Scheme       *string `yaml:"scheme,omitempty"`
 	Server       *string `yaml:"server,omitempty"`

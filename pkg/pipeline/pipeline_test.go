@@ -152,3 +152,36 @@ func stepPositions(d *DAG) map[string]int {
 	}
 	return pos
 }
+
+func TestValidatePipelineParameter(t *testing.T) {
+	yaml := `
+name: validation
+steps:
+  - name: a
+    command: petstore pet getPetById
+    params:
+      validate: '.status_code == 200'
+`
+	p, err := Parse([]byte(yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := BuildArgs(p.Steps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, "|"), "-validate|.status_code == 200") {
+		t.Fatalf("args=%v", args)
+	}
+	p.Steps[0].Validate = "true"
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	args, err = BuildArgs(p.Steps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(strings.Join(args, "|"), "-validate|") != 1 || !strings.Contains(strings.Join(args, "|"), "-validate|.status_code == 200") {
+		t.Fatalf("wrong precedence: %v", args)
+	}
+}

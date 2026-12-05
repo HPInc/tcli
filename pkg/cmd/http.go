@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 
 	"github.com/hpinc/tcli/pkg/common"
@@ -28,6 +27,7 @@ func init() {
 func (c *HttpCommand) Init(p *ParseResult) Command {
 	k := HttpCommand{}
 	k.InitBase(p, k.http)
+	k.supportsValidation = true
 	return &k
 }
 
@@ -63,16 +63,24 @@ func (c *HttpCommand) http() error {
 	}
 
 	client := utils.RetriableClient(int64(p.Global.RetryCount))
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Errorf("Response error: %v\n", err)
+	if p.Global.Validate != "" {
+		validate, err := compileResponseValidator(p.Global.Validate)
+		if err != nil {
+			return err
+		}
+		client.Validate = validate
+		client.Stop = c.Stop()
+	}
+	resp, resultErr := client.Do(req)
+	if resultErr != nil && (resp == nil || client.Validate == nil) {
+		log.Errorf("Response error: %v\n", resultErr)
+		return resultErr
+	}
+	if err := showResult(resp, p, resultErr); err != nil {
 		return err
 	}
-	// there might be useful results even when there is an error
-	// so show the result first
-	err = showResult(resp, p)
-	if err != nil {
-		return err
+	if client.Validate != nil {
+		return nil
 	}
 	// check if the status code matches expected
 	// this is normally 200 but can be overridden
@@ -90,19 +98,20 @@ func (c *HttpCommand) http() error {
 	return nil
 }
 
-func showResult(r *http.Response, p *ParseResult) error {
+func showResult(r *http.Response, p *ParseResult, resultErr error) error {
 	if r == nil || r.Body == nil {
-		return nil
+		return resultErr
 	}
 	defer utils.CloseBodyReader(r.Body)
 	body, err := io.ReadAll(r.Body)
-	if err != nil {
+	if err != nil && resultErr == nil {
 		log.Errorf("Read error: %v\n", err)
 		return err
 	}
-	log.HttpResponse(r, body)
-	applyFormat(body, p)
-	return nil
+	if err == nil {
+		log.HttpResponse(r, body)
+	}
+	return writeResult(body, p, resultErr)
 }
 
 func getData(body string) io.Reader {
@@ -110,16 +119,4 @@ func getData(body string) io.Reader {
 		return bytes.NewBuffer([]byte(body))
 	}
 	return nil
-}
-
-func applyFormat(bytes []byte, p *ParseResult) {
-	if p.Global.Format != "" {
-		utils.DoFormat(bytes, p.Values, p.Global.Format, p.Global.Trace)
-	} else {
-		str := string(bytes)
-		fmt.Println(str)
-		if p.Global.Trace {
-			fmt.Fprintln(os.Stderr, str)
-		}
-	}
 }

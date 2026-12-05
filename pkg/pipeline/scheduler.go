@@ -214,7 +214,7 @@ func (sch *scheduler) resolveStep(s *Step, r *Resolver) (*Step, error) {
 	mergeDefaults(&out, sch.p.Defaults)
 
 	// resolve the merged values
-	for _, f := range []*string{&out.Format, &out.StatusCode} {
+	for _, f := range []*string{&out.Format, &out.StatusCode, &out.Validate} {
 		v, err := r.ResolveString(*f)
 		if err != nil {
 			return nil, err
@@ -251,6 +251,11 @@ func (sch *scheduler) resolveStep(s *Step, r *Resolver) (*Step, error) {
 // mergeDefaults fills unset pointer fields on s from d. Step-level values
 // always win when explicitly set (non-nil pointer / non-zero string).
 func mergeDefaults(s *Step, d *StepDefaults) {
+	if _, ok := s.Params["validate"]; ok {
+		s.Validate = ""
+	} else if s.Validate == "" && d != nil && d.Validate != nil {
+		s.Validate = *d.Validate
+	}
 	if d == nil {
 		return
 	}

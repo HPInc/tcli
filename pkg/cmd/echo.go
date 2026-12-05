@@ -13,11 +13,10 @@ func init() {
 
 func (c *EchoCommand) Init(p *ParseResult) Command {
 	k := EchoCommand{}
-	k.InitBase(p, k.doEcho)
+	k.InitResult(p, k.doEcho)
 	return &k
 }
 
-func (c *EchoCommand) doEcho() error {
-	applyFormat([]byte(*c.p.Values["data"]), c.p)
-	return nil
+func (c *EchoCommand) doEcho() ([]byte, error) {
+	return []byte(*c.p.Values["data"]), nil
 }

@@ -115,6 +115,9 @@ func BuildArgs(s *Step) ([]string, error) {
 	if s.Format != "" {
 		args = append(args, "-format", s.Format)
 	}
+	if _, ok := s.Params["validate"]; !ok && s.Validate != "" {
+		args = append(args, "-validate", s.Validate)
+	}
 	if s.StatusCode != "" {
 		args = append(args, "-status_code", s.StatusCode)
 	}
