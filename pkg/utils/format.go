@@ -4,9 +4,8 @@
 package utils
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
-	"log"
 	"os"
 	"strings"
 
@@ -19,88 +18,83 @@ const (
 	varParams = "$params"
 )
 
-func DoFormat(bytes []byte, v common.Values, f string, trace bool) {
-	var i gojq.Iter
-	// check if variables processing needed
-	if strings.Contains(f, varParams) {
-		i = getIterWithVariables(bytes, v, f)
-	} else {
-		i = getIter(bytes, f)
+// CompileJQ compiles a jq expression, binding $params to v when the
+// expression uses it, and returns a function that runs it on one input.
+func CompileJQ(expression string, v common.Values) (func(any) gojq.Iter, error) {
+	query, err := gojq.Parse(expression)
+	if err != nil {
+		return nil, err
 	}
-	printFormat(i, trace)
+	var options []gojq.CompilerOption
+	var variables []any
+	if strings.Contains(expression, varParams) {
+		options = append(options, gojq.WithVariables([]string{varParams}))
+		variables = append(variables, mapJsonParams(v))
+	}
+	code, err := gojq.Compile(query, options...)
+	if err != nil {
+		return nil, err
+	}
+	return func(input any) gojq.Iter {
+		return code.Run(input, variables...)
+	}, nil
 }
 
-// run gojq without variables, return iterator
-func getIter(bytes []byte, f string) gojq.Iter {
-	query, err := gojq.Parse(f)
+// WriteFormat writes jq results to stdout and copies them to stderr when tracing.
+func WriteFormat(data []byte, v common.Values, expression string, trace bool) error {
+	run, err := CompileJQ(expression, v)
 	if err != nil {
-		log.Fatalln(err)
+		return err
 	}
-	out, err := unmarshalAny(bytes)
-	if err != nil {
-		log.Fatalln(err)
+	var input any
+	if err := json.Unmarshal(data, &input); err != nil {
+		return err
 	}
-	return query.Run(out)
+	return printFormat(run(input), trace)
 }
 
-// apply variables and run gojq, return iterator
-func getIterWithVariables(bytes []byte, v common.Values, f string) gojq.Iter {
-	query, err := gojq.Parse(f)
-	if err != nil {
-		log.Fatalln(err)
-	}
-	code, err := gojq.Compile(
-		query,
-		gojq.WithVariables([]string{
-			"$params",
-		}),
-	)
-	if err != nil {
-		log.Fatalln(err)
-	}
-	out, err := unmarshalAny(bytes)
-	if err != nil {
-		log.Fatalln(err)
-	}
-	return code.Run(out, mapJsonParams(v))
-}
-
-func printFormat(iter gojq.Iter, trace bool) {
+func printFormat(iter gojq.Iter, trace bool) error {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
 	for {
 		v, ok := iter.Next()
 		if !ok {
-			break
+			return nil
 		}
 		if err, ok := v.(error); ok {
-			if err, ok := err.(*gojq.HaltError); ok && err.Value() == nil {
-				break
+			if halt, ok := err.(*gojq.HaltError); ok && halt.Value() == nil {
+				return nil
 			}
-			log.Fatalln(err)
+			return err
 		}
-		str := common.GetJsonString(v)
-		fmt.Printf("%s", str)
+		buffer.Reset()
+		if err := encoder.Encode(v); err != nil {
+			return err
+		}
+		if _, err := os.Stdout.Write(buffer.Bytes()); err != nil {
+			return err
+		}
 		if trace {
-			fmt.Fprintf(os.Stderr, "%s", str)
+			_, _ = os.Stderr.Write(buffer.Bytes())
 		}
 	}
 }
 
+// mapJsonParams exposes parameters to jq as plain values: JSON text is
+// decoded the same way as the input document, anything else is a string.
 func mapJsonParams(i common.Values) map[string]any {
-	r := make(map[string]any)
+	r := make(map[string]any, len(i))
 	for k, v := range i {
-		js, _ := common.TryUnmarshalJson(v)
-		if js != nil {
-			r[k] = js
+		if v == nil {
+			continue
+		}
+		var decoded any
+		if json.Unmarshal([]byte(*v), &decoded) == nil {
+			r[k] = decoded
 		} else {
-			r[k] = v
+			r[k] = *v
 		}
 	}
 	return r
-}
-
-// helper method to specifically unmarshal to an any
-func unmarshalAny(bytes []byte) (any, error) {
-	var result any
-	err := json.Unmarshal(bytes, &result)
-	return result, err
 }

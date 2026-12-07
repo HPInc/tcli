@@ -27,6 +27,7 @@ type GlobalResult struct {
 	Server      string
 	Doc         string
 	Format      string
+	Validate    string
 	Verbose     bool
 	Parallel    bool
 	IgnoreError bool
@@ -118,6 +119,7 @@ func getGlobal(fs *flag.FlagSet, r *parser.Root) *GlobalResult {
 	fs.StringVar(&g.BasePath, "base_path", getBasePath(r), "http base path")
 	fs.StringVar(&g.Doc, "doc", "none", "Generate docs (none, shell)")
 	fs.StringVar(&g.Format, "format", "", "json format")
+	fs.StringVar(&g.Validate, "validate", "", "jq expression validating the command result")
 	fs.Int64Var(&g.RetryCount, "retry_count", 10, "Number of retries on failure")
 	fs.StringVar(&g.Scheme, "scheme", getScheme(r), "Scheme")
 	fs.StringVar(&g.Server, "server", getHost(r), "Server")

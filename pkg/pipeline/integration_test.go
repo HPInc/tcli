@@ -4,12 +4,16 @@
 package pipeline_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -212,5 +216,163 @@ func TestIntegration_PetstoreDag(t *testing.T) {
 	newId := state.Get("create_one").Outputs["newId"]
 	if newId != float64(4242) {
 		t.Errorf("create_one.outputs.newId = %v, want 4242", newId)
+	}
+}
+
+func TestIntegration_ValidateAndFormat(t *testing.T) {
+	integrationEnabled(t)
+	state := runPipelineAgainst(t, `
+name: validation
+defaults:
+  server: %s
+  scheme: http
+  retryCount: 0
+  validate: 'false'
+steps:
+  - name: create
+    command: petstore pet addPet
+    body: {id: 1, name: fido}
+    validate: '.status_code == 200 and .id == 1'
+    format: '{petId:.id}'
+  - name: read
+    command: petstore pet getPetById
+    inputFrom: create
+    validate: '.status_code == 200 and .id == 1'
+    format: '{petId:.id}'
+`)
+	assertSucceeded(t, state, "create", "read")
+	if got := state.Get("read").Records; len(got) != 1 || fmt.Sprint(got[0]["petId"]) != "1" {
+		t.Fatalf("unexpected output: %v", got)
+	}
+}
+
+func TestIntegration_VerboseRetries(t *testing.T) {
+	integrationEnabled(t)
+	for _, tc := range []struct {
+		name              string
+		verbose, validate bool
+	}{
+		{"validated verbose", true, true}, {"validated quiet", false, true}, {"standard verbose", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls == 1 {
+					if tc.validate {
+						w.WriteHeader(404)
+					} else {
+						w.WriteHeader(500)
+					}
+					fmt.Fprint(w, `{}`)
+					return
+				}
+				fmt.Fprint(w, `{"id":1}`)
+			}))
+			defer server.Close()
+			u, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TCLI_CONFIG_ROOT", filepath.Join(cwd, "..", "..", "tools"))
+			args := []string{"petstore", "pet", "getPetById", "-petId", "1", "-server", u.Host, "-scheme", "http", "-retry_count", "1", "-format", "{petId:.id}"}
+			if tc.validate {
+				args = append(args, "-validate", ".status_code == 200 and .id == 1")
+			}
+			if tc.verbose {
+				args = append(args, "-v")
+			}
+			cmd := exec.Command(tcliBinary(t), args...)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("run: %v, stderr: %s", err, stderr.String())
+			}
+			if calls != 2 {
+				t.Fatalf("calls=%d", calls)
+			}
+			if got := strings.Contains(stderr.String(), "HTTP retry 1/1"); got != tc.verbose {
+				t.Fatalf("verbose=%v stderr=%q", tc.verbose, stderr.String())
+			}
+			if strings.Contains(stdout.String(), "retry") || !strings.Contains(stdout.String(), `"petId":1`) {
+				t.Fatalf("stdout=%q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestIntegration_EchoValidationAndFormat(t *testing.T) {
+	integrationEnabled(t)
+	binary := tcliBinary(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TCLI_CONFIG_ROOT", filepath.Join(cwd, "..", "..", "tools"))
+	for _, tc := range []struct {
+		name, expression, wantError string
+	}{
+		{"accepted", ".id == 1", ""},
+		{"rejected", ".id == 2", "response validation failed"},
+		{"evaluation error", ".id", "expression must produce exactly one boolean"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(binary, "utils", "echo", "-data", `{"id":1}`, "-validate", tc.expression, "-retry_count", "0", "-format", `{petId: .id}`)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			if tc.wantError != "" {
+				if err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.wantError) ||
+					!strings.Contains(stderr.String(), `{"id":1}`) {
+					t.Fatalf("err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+				}
+				return
+			}
+			if err != nil || strings.TrimSpace(stdout.String()) != `{"petId":1}` {
+				t.Fatalf("err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+func TestIntegration_HTTPValidationRejectsPlainText(t *testing.T) {
+	integrationEnabled(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "pet not found", http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TCLI_CONFIG_ROOT", filepath.Join(cwd, "..", "..", "tools"))
+	cmd := exec.Command(tcliBinary(t), "petstore", "pet", "getPetById", "-petId", "1",
+		"-server", server.Listener.Addr().String(), "-scheme", "http", "-retry_count", "0",
+		"-validate", ".status_code == 200", "-format", `{petId:.id}`)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err = cmd.Run()
+	if err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), "response validation failed") ||
+		!strings.Contains(stderr.String(), "pet not found") {
+		t.Fatalf("err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+	}
+}
+
+func TestIntegration_ValidationRejectsLegacyExtension(t *testing.T) {
+	integrationEnabled(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TCLI_CONFIG_ROOT", filepath.Join(cwd, "..", "..", "tools"))
+	cmd := exec.Command(tcliBinary(t), "tcp", "wait_for_server", "-validate", "true", "-retry_count", "0")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "does not support result validation") {
+		t.Fatalf("err=%v output=%s", err, out)
 	}
 }

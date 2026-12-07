@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/hpinc/tcli/pkg/common"
@@ -112,5 +113,8 @@ func (e *Environment) getCmd(m *parser.Method, i *common.Input) (*CmdBase, error
 	}
 	b := c.Init(p).GetBase()
 	b.stop = e.stop
+	if p.Global.Validate != "" && !b.supportsValidation {
+		return nil, fmt.Errorf("validate: command %q does not support result validation", m.OperationId)
+	}
 	return b, nil
 }

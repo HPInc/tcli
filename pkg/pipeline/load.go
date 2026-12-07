@@ -30,7 +30,6 @@ func Parse(data []byte) (*Pipeline, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true) // reject unknown fields and early feedback on typos
 	if err := dec.Decode(&p); err != nil {
-		fmt.Println(err)
 		return nil, fmt.Errorf("parse pipeline: %w", err)
 	}
 	if err := p.Validate(); err != nil {

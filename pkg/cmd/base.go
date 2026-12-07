@@ -4,10 +4,11 @@
 package cmd
 
 type CmdBase struct {
-	p       *ParseResult
-	global  *GlobalResult
-	runFunc fnRun
-	stop    <-chan struct{} // closed when another job has failed
+	p                  *ParseResult
+	global             *GlobalResult
+	runFunc            fnRun
+	supportsValidation bool
+	stop               <-chan struct{} // closed when another job has failed
 }
 
 // InitBase initializes a CmdBase from outside this package. Custom Command
@@ -23,6 +24,22 @@ func (c *CmdBase) InitBase(p *ParseResult, f func() error) {
 	c.p = p
 	c.global = p.Global
 	c.runFunc = f
+}
+
+// InitResult registers a command that returns the raw result of one attempt.
+// Results are JSON bytes or text; tcli handles validation, retry, and output.
+// Retry may invoke f more than once, so extension authors should document
+// side effects and callers should consider idempotency.
+func (c *CmdBase) InitResult(p *ParseResult, f func() ([]byte, error)) {
+	c.initValidating(p, func() error {
+		return c.runResult(f)
+	})
+}
+
+// initValidating is InitBase for a command whose run honours -validate.
+func (c *CmdBase) initValidating(p *ParseResult, f func() error) {
+	c.InitBase(p, f)
+	c.supportsValidation = true
 }
 
 // Params returns the parsed parameter values for this command, so external

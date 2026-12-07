@@ -199,6 +199,55 @@ A response with the status set by `-status_code` (default `200`) is not an
 error. To accept any status and keep going, use `-ignore_errors`; this only
 covers status codes, so connection failures still stop the run.
 
+#### Result validation
+
+`-validate` also works with `utils echo` and extensions that return results:
+
+```sh
+tcli utils echo -data '{"id":1}' -validate '.id == 1' -format '{petId: .id}'
+```
+
+For those commands, a JSON result is passed directly to jq (including arrays,
+scalars, and null). Non-JSON and empty results are passed as strings. A false
+result retries the operation using `-retry_count` and the existing incremental
+HTTP-style delay. With `-validate`, tcli prints an accepted result to stdout
+and applies `-format` if supplied. If validation fails, tcli reports the final
+rejected result and the validation error on stderr. An extension error ends
+the call immediately. A retry reruns the operation, so consider idempotency
+for commands with side effects. `-v` logs retry attempts to stderr.
+
+Extension authors can opt in by calling `CmdBase.InitResult` with a function
+that returns the raw result as JSON bytes or text and an error. Existing
+extensions using `InitBase` still work; requesting `-validate` for one returns
+an unsupported-validation error until it adopts the result interface.
+
+#### HTTP response validation
+
+Use `-validate` to check an HTTP response with a jq expression.
+
+```sh
+tcli petstore pet getPetById -petId 1 -retry_count 2 \
+  -validate '.status_code == 200 and .id == 1' -format '{petId: .id}'
+```
+
+For a JSON object, its fields are available at the top level. `.status_code`
+contains the HTTP status, overriding a body field with the same name. Other
+JSON values are available as `.body`; text and empty bodies are strings in
+`.body`. The expression must yield exactly one boolean. Invalid expressions,
+evaluation errors, and other results fail immediately.
+
+A false result retries with the existing HTTP backoff. Transport errors, 5xx
+responses and 429s are retried as usual (429 honours `Retry-After`) before jq
+runs; if retries run out on one of those statuses, tcli validates that final
+response.
+`-retry_count` counts retries after the first call, so `2` allows up to three
+calls and `0` validates once. Transport errors use the same retry budget. If
+validation never succeeds the command fails even with `-ignore_errors`. When
+validation is set, it determines success instead of `-status_code`. `-format`
+uses the original response body of an accepted result.
+With `-v`, retry attempt numbers are logged to stderr, keeping stdout available
+for chaining.
+
 ### Packaging
 `make docker` will create a docker image.
 

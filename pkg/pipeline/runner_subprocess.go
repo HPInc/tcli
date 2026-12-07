@@ -115,6 +115,9 @@ func BuildArgs(s *Step) ([]string, error) {
 	if s.Format != "" {
 		args = append(args, "-format", s.Format)
 	}
+	if s.Validate != "" {
+		args = append(args, "-validate", s.Validate)
+	}
 	if s.StatusCode != "" {
 		args = append(args, "-status_code", s.StatusCode)
 	}
@@ -180,10 +183,10 @@ func encodeValue(v any) (string, error) {
 }
 
 // parseRecords reads a stream of JSON values from tcli's stdout. Values
-// come from applyFormat / fmt.Println, one per line. Objects become records
+// come from writeResult (fmt.Println or -format), one per line. Objects become records
 // directly; arrays are flattened so a list endpoint like findPetsByStatus
 // yields one record per element (matching how a downstream jq expression
-// would iterate them). Scalar top-level values are ignored — no established
+// would iterate them). Scalar top-level values are ignored - no established
 // convention for turning a bare number/string into a record.
 //
 // Output that cannot be decoded and does not start with '{' or '[' (a bare

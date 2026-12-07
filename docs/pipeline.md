@@ -34,6 +34,7 @@ defaults:                     # applied to every step; step-level overrides win
   verbose: <bool>
   ignoreErrors: <bool>
   retryCount: <int>
+  validate: <jqExpr>
   parallelism: <int>          # see the Parallelism section below
   statusCode: <int|string>
   basePath: <string>          # endpoint overrides; usually per-module but
@@ -72,12 +73,21 @@ steps:                        # ordered list; execution order is a DAG derived
     parallelism: <int>        # unset or 1 = sequential; N>1 = N workers;
                               #   0 = auto (GOMAXPROCS, matches CLI -parallel)
     retryCount: <int>
+    validate: <jqExpr>        # retry HTTP responses until validation succeeds
     ignoreErrors: <bool>
     statusCode: <int|string>
     verbose: <bool>
     jwt: <string>             # bearer token; prefer ${{ env.<VAR> }};
                               # automatically redacted from errors
 ```
+
+`validate` is a jq predicate evaluated on each supported command result before `format`.
+It must return exactly one boolean. A false result retries until `retryCount`
+is exhausted, then fails the step. It may be set in `defaults` or on a step;
+the step overrides the default.
+See [result validation](build_and_run.md#result-validation) and
+[HTTP validation](build_and_run.md#http-response-validation) for the input
+shapes, status handling, and retry semantics.
 
 ### Wiring: `inputFrom` vs `${{ steps.*.outputs.* }}`
 
@@ -124,7 +134,7 @@ fields (or under `defaults:`), NOT inside `params:`. The loader rejects them
 under `params:` to prevent two spellings for the same setting:
 
 `format`, `count`, `parallelism`, `verbose`, `retryCount`, `ignoreErrors`,
-`statusCode`, `basePath`, `scheme`, `server`, `jwt`.
+`statusCode`, `basePath`, `scheme`, `server`, `jwt`, `validate`.
 
 Everything else under `params:` maps directly to a swagger operation
 parameter, using the parameter name as declared in the spec.
