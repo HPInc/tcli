@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/hpinc/tcli/pkg/common"
 	"github.com/hpinc/tcli/pkg/config"
 	"github.com/hpinc/tcli/pkg/utils"
 )
@@ -39,25 +40,20 @@ func TestValidateResponse(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			validate, err := compileResponseValidator(tc.expr)
+			validate, err := compileResponseValidator(tc.expr, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			resp := &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}
-			got, err := validate(resp)
+			got, err := validate(tc.status, []byte(tc.body))
 			if got != tc.valid || (err != nil) != tc.wantErr {
 				t.Fatalf("got %v, %v", got, err)
 			}
-			body, err := io.ReadAll(resp.Body)
-			if err != nil || string(body) != tc.body {
-				t.Fatalf("body=%q err=%v", body, err)
-			}
 		})
 	}
-	if _, err := compileResponseValidator("."); err != nil {
+	if _, err := compileResponseValidator(".", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := compileResponseValidator(".foo =="); err == nil {
+	if _, err := compileResponseValidator(".foo ==", nil); err == nil {
 		t.Fatal("invalid jq accepted")
 	}
 }
@@ -85,7 +81,7 @@ func TestValidateHTTPRetries(t *testing.T) {
 				fmt.Fprint(w, `{"id":1}`)
 			}))
 			defer server.Close()
-			validator, err := compileResponseValidator(".status_code == 200 and .id == 1")
+			validator, err := compileResponseValidator(".status_code == 200 and .id == 1", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +124,7 @@ func TestValidateRequestBodyReplayAndRateLimit(t *testing.T) {
 		fmt.Fprint(w, `{"id":1}`)
 	}))
 	defer server.Close()
-	validator, err := compileResponseValidator(".status_code == 200 and .id == 1")
+	validator, err := compileResponseValidator(".status_code == 200 and .id == 1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +157,7 @@ func TestRateLimitTakesPrecedenceOverValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				validate, err := compileResponseValidator(tc.expression)
+				validate, err := compileResponseValidator(tc.expression, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -215,7 +211,7 @@ func TestValidateStopPreventsRetry(t *testing.T) {
 		w.WriteHeader(404)
 	}))
 	defer server.Close()
-	validator, _ := compileResponseValidator("false")
+	validator, _ := compileResponseValidator("false", nil)
 	client := utils.RetriableClient(2)
 	client.Validate = validator
 	client.Stop = stop
@@ -233,7 +229,7 @@ func TestValidateErrorDoesNotRetry(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; fmt.Fprint(w, `{"id":1}`) }))
 	defer server.Close()
-	validator, _ := compileResponseValidator(".id")
+	validator, _ := compileResponseValidator(".id", nil)
 	client := utils.RetriableClient(3)
 	client.Validate = validator
 	resp, err := client.Get(server.URL)
@@ -249,7 +245,7 @@ func TestValidateMayAcceptNonDefaultStatus(t *testing.T) {
 	config.SetDocType("none")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }))
 	defer server.Close()
-	validator, _ := compileResponseValidator(".status_code == 404")
+	validator, _ := compileResponseValidator(".status_code == 404", nil)
 	client := utils.RetriableClient(0)
 	client.Validate = validator
 	resp, err := client.Get(server.URL)
@@ -271,7 +267,7 @@ func TestValidateGenericResults(t *testing.T) {
 		{`plain text`, `. == "plain text"`, true},
 		{``, `. == ""`, true},
 	} {
-		validator, err := compileValidator(tc.expr)
+		validator, err := compileValidator(tc.expr, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -369,5 +365,74 @@ func TestResultExtensionReturnsFormatError(t *testing.T) {
 				t.Fatalf("run error = %v, want %q", err, tc.wantError)
 			}
 		})
+	}
+}
+
+func TestServerErrorRetriedBeforeValidation(t *testing.T) {
+	config.SetDocType("none")
+	synctest.Test(t, func(t *testing.T) {
+		statuses := []int{http.StatusServiceUnavailable, http.StatusOK}
+		var seen []int
+		validator, err := compileResponseValidator("true", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := utils.RetriableClient(1)
+		client.Validate = func(status int, body []byte) (bool, error) {
+			seen = append(seen, status)
+			return validator(status, body)
+		}
+		client.HttpClient = &http.Client{
+			Transport: validationTestTransport(func(*http.Request) (*http.Response, error) {
+				status := statuses[0]
+				statuses = statuses[1:]
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"id":1}`))}, nil
+			}),
+		}
+		resp, err := client.Get("http://example.test")
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("response=%v error=%v", resp, err)
+		}
+		defer resp.Body.Close()
+		if body, _ := io.ReadAll(resp.Body); string(body) != `{"id":1}` {
+			t.Fatalf("body=%q not restored after validation", body)
+		}
+		if len(seen) != 1 || seen[0] != http.StatusOK {
+			t.Fatalf("validated statuses = %v, want only the final 200", seen)
+		}
+	})
+}
+
+func TestStopPreventsRetryWithoutValidation(t *testing.T) {
+	config.SetDocType("none")
+	stop := make(chan struct{})
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		close(stop)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	client := utils.RetriableClient(2)
+	client.Stop = stop
+	resp, err := client.Get(server.URL)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err == nil || calls != 1 {
+		t.Fatalf("calls=%d error=%v", calls, err)
+	}
+}
+
+func TestValidateUsesParams(t *testing.T) {
+	petID := "7"
+	validate, err := compileResponseValidator(".id == $params.petId", common.Values{"petId": &petID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]bool{`{"id":7}`: true, `{"id":8}`: false} {
+		if got, err := validate(200, []byte(body)); err != nil || got != want {
+			t.Fatalf("body=%s got=%v error=%v", body, got, err)
+		}
 	}
 }

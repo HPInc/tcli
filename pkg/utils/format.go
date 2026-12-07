@@ -6,7 +6,6 @@ package utils
 import (
 	"bytes"
 	"encoding/json"
-	"log"
 	"os"
 	"strings"
 
@@ -19,18 +18,12 @@ const (
 	varParams = "$params"
 )
 
-// DoFormat writes formatted output and exits on error.
-func DoFormat(data []byte, v common.Values, expression string, trace bool) {
-	if err := WriteFormat(data, v, expression, trace); err != nil {
-		log.Fatalln(err)
-	}
-}
-
-// WriteFormat writes jq results to stdout and copies them to stderr when tracing.
-func WriteFormat(data []byte, v common.Values, expression string, trace bool) error {
+// CompileJQ compiles a jq expression, binding $params to v when the
+// expression uses it, and returns a function that runs it on one input.
+func CompileJQ(expression string, v common.Values) (func(any) gojq.Iter, error) {
 	query, err := gojq.Parse(expression)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var options []gojq.CompilerOption
 	var variables []any
@@ -40,13 +33,24 @@ func WriteFormat(data []byte, v common.Values, expression string, trace bool) er
 	}
 	code, err := gojq.Compile(query, options...)
 	if err != nil {
+		return nil, err
+	}
+	return func(input any) gojq.Iter {
+		return code.Run(input, variables...)
+	}, nil
+}
+
+// WriteFormat writes jq results to stdout and copies them to stderr when tracing.
+func WriteFormat(data []byte, v common.Values, expression string, trace bool) error {
+	run, err := CompileJQ(expression, v)
+	if err != nil {
 		return err
 	}
 	var input any
 	if err := json.Unmarshal(data, &input); err != nil {
 		return err
 	}
-	return printFormat(code.Run(input, variables...), trace)
+	return printFormat(run(input), trace)
 }
 
 func printFormat(iter gojq.Iter, trace bool) error {
@@ -77,14 +81,19 @@ func printFormat(iter gojq.Iter, trace bool) error {
 	}
 }
 
+// mapJsonParams exposes parameters to jq as plain values: JSON text is
+// decoded the same way as the input document, anything else is a string.
 func mapJsonParams(i common.Values) map[string]any {
-	r := make(map[string]any)
+	r := make(map[string]any, len(i))
 	for k, v := range i {
-		js, _ := common.TryUnmarshalJson(v)
-		if js != nil {
-			r[k] = js
+		if v == nil {
+			continue
+		}
+		var decoded any
+		if json.Unmarshal([]byte(*v), &decoded) == nil {
+			r[k] = decoded
 		} else {
-			r[k] = v
+			r[k] = *v
 		}
 	}
 	return r

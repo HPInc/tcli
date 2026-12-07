@@ -31,9 +31,14 @@ func (c *CmdBase) InitBase(p *ParseResult, f func() error) {
 // Retry may invoke f more than once, so extension authors should document
 // side effects and callers should consider idempotency.
 func (c *CmdBase) InitResult(p *ParseResult, f func() ([]byte, error)) {
-	c.InitBase(p, func() error {
+	c.initValidating(p, func() error {
 		return c.runResult(f)
 	})
+}
+
+// initValidating is InitBase for a command whose run honours -validate.
+func (c *CmdBase) initValidating(p *ParseResult, f func() error) {
+	c.InitBase(p, f)
 	c.supportsValidation = true
 }
 

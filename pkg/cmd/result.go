@@ -6,20 +6,22 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/hpinc/tcli/internal/retry"
 	"github.com/hpinc/tcli/pkg/utils"
 )
 
 func (c *CmdBase) runResult(runAttempt func() ([]byte, error)) error {
-	var validate func(any) (bool, error)
-	if c.global.Validate != "" {
-		var err error
-		validate, err = compileValidator(c.global.Validate)
+	if c.global.Validate == "" {
+		body, err := runAttempt()
 		if err != nil {
 			return err
 		}
+		return writeResult(body, c.p)
+	}
+	validate, err := compileValidator(c.global.Validate, c.p.Values)
+	if err != nil {
+		return err
 	}
 	for attempt := int64(0); ; attempt++ {
 		if attempt > 0 {
@@ -32,31 +34,32 @@ func (c *CmdBase) runResult(runAttempt func() ([]byte, error)) error {
 		if err != nil {
 			return err
 		}
-		if validate == nil {
-			return writeResult(body, c.p, nil)
-		}
 		valid, err := validate(decodeResult(body))
-		if valid || err != nil {
-			return writeResult(body, c.p, err)
+		if err != nil {
+			return rejectResult(body, err)
+		}
+		if valid {
+			return writeResult(body, c.p)
 		}
 		if attempt >= c.global.RetryCount {
-			err := fmt.Errorf("%w after %d attempt(s)", utils.ErrValidationFailed, attempt+1)
-			return writeResult(body, c.p, err)
+			return rejectResult(body, fmt.Errorf("%w after %d attempt(s)", utils.ErrValidationFailed, attempt+1))
 		}
-		if err := retry.Wait(time.Duration(attempt)*time.Second, c.stop); err != nil {
+		if err := retry.Wait(retry.Backoff(attempt), c.stop); err != nil {
 			return err
 		}
 	}
 }
 
-// writeResult keeps rejected results available for diagnosis on stderr.
-func writeResult(body []byte, p *ParseResult, resultErr error) error {
-	if resultErr != nil {
-		if len(body) > 0 {
-			_, _ = fmt.Fprintln(os.Stderr, string(body))
-		}
-		return resultErr
+// rejectResult keeps a rejected result available for diagnosis on stderr.
+func rejectResult(body []byte, err error) error {
+	if len(body) > 0 {
+		_, _ = fmt.Fprintln(os.Stderr, string(body))
 	}
+	return err
+}
+
+// writeResult prints an accepted result to stdout, applying -format if set.
+func writeResult(body []byte, p *ParseResult) error {
 	if p.Global.Format != "" {
 		if err := utils.WriteFormat(body, p.Values, p.Global.Format, p.Global.Trace); err != nil {
 			return fmt.Errorf("format: %w", err)

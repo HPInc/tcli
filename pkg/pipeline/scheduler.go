@@ -210,8 +210,7 @@ func (s *scheduler) gatherInput(n *Node) []Record {
 // resolveStep returns a copy of s with pipeline defaults merged in and every
 // ${{ }} substituted in the string-valued fields the runner cares about.
 func (sch *scheduler) resolveStep(s *Step, r *Resolver) (*Step, error) {
-	out := *s // shallow copy; nested maps replaced below
-	mergeDefaults(&out, sch.p.Defaults)
+	out := *withDefaults(s, sch.p.Defaults) // shallow copy; nested maps replaced below
 
 	// resolve the merged values
 	for _, f := range []*string{&out.Format, &out.StatusCode, &out.Validate} {
@@ -248,16 +247,22 @@ func (sch *scheduler) resolveStep(s *Step, r *Resolver) (*Step, error) {
 	return &out, nil
 }
 
+// withDefaults returns a shallow copy of s with pipeline defaults merged in,
+// leaving s itself untouched.
+func withDefaults(s *Step, d *StepDefaults) *Step {
+	out := *s
+	mergeDefaults(&out, d)
+	return &out
+}
+
 // mergeDefaults fills unset pointer fields on s from d. Step-level values
 // always win when explicitly set (non-nil pointer / non-zero string).
 func mergeDefaults(s *Step, d *StepDefaults) {
-	if _, ok := s.Params["validate"]; ok {
-		s.Validate = ""
-	} else if s.Validate == "" && d != nil && d.Validate != nil {
-		s.Validate = *d.Validate
-	}
 	if d == nil {
 		return
+	}
+	if s.Validate == "" && d.Validate != nil {
+		s.Validate = *d.Validate
 	}
 	if s.Verbose == nil {
 		s.Verbose = d.Verbose

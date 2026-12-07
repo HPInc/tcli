@@ -42,9 +42,8 @@ func BuildDAG(p *Pipeline) (*DAG, error) {
 	}
 
 	for _, n := range nodes {
-		resolved := *n.Step
-		mergeDefaults(&resolved, p.Defaults)
-		edges := edgesFor(&resolved)
+		// defaults may reference steps too (e.g. a default validate)
+		edges := edgesFor(withDefaults(n.Step, p.Defaults))
 		if n.Step.If == "failure()" || n.Step.If == "always()" {
 			for _, other := range nodes {
 				if (n.Step.If == "failure()" && other.Step.If != "failure()") ||

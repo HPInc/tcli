@@ -522,21 +522,18 @@ func TestValidateArgs(t *testing.T) {
 	t.Fatalf("missing validation argument: %v", args)
 }
 
-func TestValidateInheritanceAndPrecedence(t *testing.T) {
+func TestValidateInheritance(t *testing.T) {
 	fallback := ".status_code == 200"
 	for _, tc := range []struct {
-		name   string
-		step   string
-		params map[string]any
-		want   string
+		name string
+		step string
+		want string
 	}{
 		{name: "default", want: fallback},
 		{name: "step overrides default", step: ".id == 1", want: ".id == 1"},
-		{name: "params overrides both", step: ".id == 1", params: map[string]any{"validate": ".id == 2"}, want: ".id == 2"},
-		{name: "params overrides default", params: map[string]any{"validate": "false"}, want: "false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			step := &Step{Name: "a", Command: "petstore list", Validate: tc.step, Params: tc.params}
+			step := &Step{Name: "a", Command: "petstore list", Validate: tc.step}
 			mergeDefaults(step, &StepDefaults{Validate: &fallback})
 			args, err := BuildArgs(step)
 			if err != nil {

@@ -21,6 +21,11 @@ func CheckStop(stop <-chan struct{}) error {
 	}
 }
 
+// Backoff is the delay before retry number attempt+1: one second per prior retry.
+func Backoff(attempt int64) time.Duration {
+	return time.Duration(attempt) * time.Second
+}
+
 // Wait delays the next attempt unless a stop is signaled.
 func Wait(delay time.Duration, stop <-chan struct{}) error {
 	timer := time.NewTimer(delay)

@@ -26,8 +26,7 @@ func init() {
 
 func (c *HttpCommand) Init(p *ParseResult) Command {
 	k := HttpCommand{}
-	k.InitBase(p, k.http)
-	k.supportsValidation = true
+	k.initValidating(p, k.http)
 	return &k
 }
 
@@ -63,24 +62,34 @@ func (c *HttpCommand) http() error {
 	}
 
 	client := utils.RetriableClient(int64(p.Global.RetryCount))
+	client.Stop = c.Stop()
 	if p.Global.Validate != "" {
-		validate, err := compileResponseValidator(p.Global.Validate)
-		if err != nil {
+		if client.Validate, err = compileResponseValidator(p.Global.Validate, p.Values); err != nil {
 			return err
 		}
-		client.Validate = validate
-		client.Stop = c.Stop()
 	}
-	resp, resultErr := client.Do(req)
-	if resultErr != nil && (resp == nil || client.Validate == nil) {
-		log.Errorf("Response error: %v\n", resultErr)
-		return resultErr
+	resp, err := client.Do(req)
+	if resp == nil {
+		log.Errorf("Response error: %v\n", err)
+		return err
 	}
-	if err := showResult(resp, p, resultErr); err != nil {
+	defer utils.CloseBodyReader(resp.Body)
+	body, readErr := io.ReadAll(resp.Body)
+	if readErr == nil {
+		log.HttpResponse(resp, body)
+	}
+	if err != nil {
+		return rejectResult(body, err)
+	}
+	if readErr != nil {
+		log.Errorf("Read error: %v\n", readErr)
+		return readErr
+	}
+	if err := writeResult(body, p); err != nil {
 		return err
 	}
 	if client.Validate != nil {
-		return nil
+		return nil // validation decides success instead of -status_code
 	}
 	// check if the status code matches expected
 	// this is normally 200 but can be overridden
@@ -96,22 +105,6 @@ func (c *HttpCommand) http() error {
 		}
 	}
 	return nil
-}
-
-func showResult(r *http.Response, p *ParseResult, resultErr error) error {
-	if r == nil || r.Body == nil {
-		return resultErr
-	}
-	defer utils.CloseBodyReader(r.Body)
-	body, err := io.ReadAll(r.Body)
-	if err != nil && resultErr == nil {
-		log.Errorf("Read error: %v\n", err)
-		return err
-	}
-	if err == nil {
-		log.HttpResponse(r, body)
-	}
-	return writeResult(body, p, resultErr)
 }
 
 func getData(body string) io.Reader {

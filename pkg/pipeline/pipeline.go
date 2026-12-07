@@ -83,6 +83,7 @@ var reservedParamKeys = map[string]struct{}{
 	"scheme":       {},
 	"server":       {},
 	"jwt":          {},
+	"validate":     {},
 	// snake_case forms of the same flags, in case a user types them
 	// out of habit from the CLI.
 	"parallel":      {}, // the CLI flag -parallel maps to parallelism > 1

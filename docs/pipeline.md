@@ -83,9 +83,8 @@ steps:                        # ordered list; execution order is a DAG derived
 
 `validate` is a jq predicate evaluated on each supported command result before `format`.
 It must return exactly one boolean. A false result retries until `retryCount`
-is exhausted, then fails the step. It may be set in `defaults`, on a step,
-or in the step's `params`. The step overrides the default, and `params.validate`
-takes precedence when both step forms are present.
+is exhausted, then fails the step. It may be set in `defaults` or on a step;
+the step overrides the default.
 See [result validation](build_and_run.md#result-validation) and
 [HTTP validation](build_and_run.md#http-response-validation) for the input
 shapes, status handling, and retry semantics.
@@ -135,11 +134,10 @@ fields (or under `defaults:`), NOT inside `params:`. The loader rejects them
 under `params:` to prevent two spellings for the same setting:
 
 `format`, `count`, `parallelism`, `verbose`, `retryCount`, `ignoreErrors`,
-`statusCode`, `basePath`, `scheme`, `server`, `jwt`.
+`statusCode`, `basePath`, `scheme`, `server`, `jwt`, `validate`.
 
-`validate` may be set under `params:` as a command parameter, or as a
-top-level step field. Other keys under `params:` map to swagger operation
-parameters, using the names declared in the spec.
+Everything else under `params:` maps directly to a swagger operation
+parameter, using the parameter name as declared in the spec.
 
 ### Expression syntax
 

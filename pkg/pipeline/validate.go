@@ -63,9 +63,7 @@ func (p *Pipeline) Validate() error {
 				return fmt.Errorf("step %q: dependsOn references itself", s.Name)
 			}
 		}
-		resolved := *s
-		mergeDefaults(&resolved, p.Defaults)
-		for _, ref := range collectStepRefs(&resolved) {
+		for _, ref := range collectStepRefs(withDefaults(s, p.Defaults)) {
 			if _, ok := names[ref]; !ok {
 				return fmt.Errorf("step %q: ${{ steps.%s }} references unknown step",
 					s.Name, ref)

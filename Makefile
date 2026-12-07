@@ -43,8 +43,14 @@ sanity: lint test trivy
 lint:
 	./tools/run_linter.sh
 
+# The race detector needs cgo and a 48-bit virtual address space, which some
+# hosts lack (e.g. Raspberry Pi kernels are 39/47-bit). Probe once and use it
+# where it works. Override with `make test RACE=` or `make test RACE=-race`.
+RACE ?= $(shell go test -race -count=1 -run '^$$' ./pkg/utils >/dev/null 2>&1 && echo -race)
+
 test:
-	TCLI_INTEGRATION=1 go test ./...
+	[ -n "$(RACE)" ] || echo "note: -race is not supported on this host; running tests without it"
+	TCLI_INTEGRATION=1 go test $(RACE) ./...
 
 docker:
 	docker build -t $(IMAGE) -f tools/Dockerfile .

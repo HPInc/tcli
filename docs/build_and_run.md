@@ -236,9 +236,10 @@ JSON values are available as `.body`; text and empty bodies are strings in
 `.body`. The expression must yield exactly one boolean. Invalid expressions,
 evaluation errors, and other results fail immediately.
 
-A false result retries with the existing HTTP backoff. If an HTTP 429 can be
-retried, tcli applies the usual `Retry-After` delay and retries before running
-jq. If retries run out on a 429, tcli validates that final response.
+A false result retries with the existing HTTP backoff. Transport errors, 5xx
+responses and 429s are retried as usual (429 honours `Retry-After`) before jq
+runs; if retries run out on one of those statuses, tcli validates that final
+response.
 `-retry_count` counts retries after the first call, so `2` allows up to three
 calls and `0` validates once. Transport errors use the same retry budget. If
 validation never succeeds the command fails even with `-ignore_errors`. When

@@ -237,9 +237,7 @@ steps:
   - name: read
     command: petstore pet getPetById
     inputFrom: create
-    validate: 'false'
-    params:
-      validate: '.status_code == 200 and .id == 1'
+    validate: '.status_code == 200 and .id == 1'
     format: '{petId:.id}'
 `)
 	assertSucceeded(t, state, "create", "read")

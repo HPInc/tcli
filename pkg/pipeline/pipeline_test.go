@@ -4,6 +4,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -153,7 +154,7 @@ func stepPositions(d *DAG) map[string]int {
 	return pos
 }
 
-func TestValidatePipelineParameter(t *testing.T) {
+func TestValidateIsReservedParam(t *testing.T) {
 	yaml := `
 name: validation
 steps:
@@ -162,26 +163,36 @@ steps:
     params:
       validate: '.status_code == 200'
 `
-	p, err := Parse([]byte(yaml))
+	if _, err := Parse([]byte(yaml)); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("expected reserved-key error, got %v", err)
+	}
+}
+
+func TestDefaultValidateStepRefs(t *testing.T) {
+	const tmpl = `
+name: defaults
+defaults:
+  validate: '.id == ${{ steps.%s.outputs.id }}'
+steps:
+  - name: a
+    command: petstore pet getPetById
+    validate: 'true'
+    outputs: {id: .id}
+  - name: b
+    command: petstore pet getPetById
+`
+	p, err := Parse([]byte(fmt.Sprintf(tmpl, "a")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	args, err := BuildArgs(p.Steps[0])
+	dag, err := BuildDAG(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(args, "|"), "-validate|.status_code == 200") {
-		t.Fatalf("args=%v", args)
+	if deps := dag.Node("b").Deps; len(deps) != 1 || deps[0].Step.Name != "a" {
+		t.Fatalf("b should depend on a through the default validate, got %v", deps)
 	}
-	p.Steps[0].Validate = "true"
-	if err := p.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	args, err = BuildArgs(p.Steps[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(strings.Join(args, "|"), "-validate|") != 1 || !strings.Contains(strings.Join(args, "|"), "-validate|.status_code == 200") {
-		t.Fatalf("wrong precedence: %v", args)
+	if _, err := Parse([]byte(fmt.Sprintf(tmpl, "missing"))); err == nil || !strings.Contains(err.Error(), "unknown step") {
+		t.Fatalf("expected unknown-step error, got %v", err)
 	}
 }

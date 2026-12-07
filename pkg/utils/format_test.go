@@ -10,7 +10,7 @@ import (
 	"github.com/hpinc/tcli/pkg/common"
 )
 
-func TestDoFormat_Trace(t *testing.T) {
+func TestWriteFormat_Trace(t *testing.T) {
 	jsonData := []byte(`{"id":1, "name":"test"}`)
 	values := make(common.Values)
 
@@ -25,13 +25,16 @@ func TestDoFormat_Trace(t *testing.T) {
 		os.Stderr = wErr
 
 		// Execute without trace
-		DoFormat(jsonData, values, ".", false)
+		formatErr := WriteFormat(jsonData, values, ".", false)
 
 		wOut.Close()
 		wErr.Close()
 
 		os.Stdout = oldStdout
 		os.Stderr = oldStderr
+		if formatErr != nil {
+			t.Fatal(formatErr)
+		}
 
 		var bufOut bytes.Buffer
 		io.Copy(&bufOut, rOut)
@@ -60,13 +63,16 @@ func TestDoFormat_Trace(t *testing.T) {
 		os.Stderr = wErr
 
 		// Execute with trace
-		DoFormat(jsonData, values, ".", true)
+		formatErr := WriteFormat(jsonData, values, ".", true)
 
 		wOut.Close()
 		wErr.Close()
 
 		os.Stdout = oldStdout
 		os.Stderr = oldStderr
+		if formatErr != nil {
+			t.Fatal(formatErr)
+		}
 
 		var bufOut bytes.Buffer
 		io.Copy(&bufOut, rOut)
@@ -83,4 +89,24 @@ func TestDoFormat_Trace(t *testing.T) {
 			t.Errorf("Expected stderr to contain JSON with trace, got: %s", errStr)
 		}
 	})
+}
+
+func TestCompileJQParamsArePlainValues(t *testing.T) {
+	petID, name, tags := "7", "doggie", `["a","b"]`
+	values := common.Values{"petId": &petID, "name": &name, "tags": &tags, "unset": nil}
+	for _, expr := range []string{
+		`$params.petId == 7`,
+		`$params.petId + 1 == 8`,
+		`$params.name == "doggie"`,
+		`$params.tags == ["a","b"]`,
+		`$params | has("unset") | not`,
+	} {
+		run, err := CompileJQ(expr, values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := run(nil).Next(); got != true {
+			t.Errorf("%s = %#v, want true", expr, got)
+		}
+	}
 }
