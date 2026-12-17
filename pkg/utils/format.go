@@ -6,6 +6,8 @@ package utils
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"strings"
 
@@ -46,11 +48,29 @@ func WriteFormat(data []byte, v common.Values, expression string, trace bool) er
 	if err != nil {
 		return err
 	}
-	var input any
-	if err := json.Unmarshal(data, &input); err != nil {
+	input, err := decodeJSON(data)
+	if err != nil {
 		return err
 	}
 	return printFormat(run(input), trace)
+}
+
+// decodeJSON preserves integer precision for gojq, including inside arrays and objects.
+func decodeJSON(data []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("invalid JSON: multiple values")
+		}
+		return nil, err
+	}
+	return value, nil
 }
 
 func printFormat(iter gojq.Iter, trace bool) error {
@@ -89,8 +109,7 @@ func mapJsonParams(i common.Values) map[string]any {
 		if v == nil {
 			continue
 		}
-		var decoded any
-		if json.Unmarshal([]byte(*v), &decoded) == nil {
+		if decoded, err := decodeJSON([]byte(*v)); err == nil {
 			r[k] = decoded
 		} else {
 			r[k] = *v

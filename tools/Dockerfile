@@ -1,4 +1,4 @@
-FROM golang:1.27.4-alpine3.24 AS builder
+FROM golang:1.27.5-alpine3.25 AS builder
 ADD . /go/src/tcli
 WORKDIR /go/src/tcli
 
@@ -8,7 +8,10 @@ go build -o bin/tcli \
 -ldflags "-s -w" cmd/main.go
 
 # use a minimal alpine image
-FROM alpine:3.25.0
+FROM alpine:3.25.1
+
+# temporary till upstream base update
+RUN apk add --no-cache 'busybox=1.38.0-r10'
 
 # make tcli available in path
 COPY --from=builder /go/src/tcli/bin/tcli /usr/local/bin/tcli
