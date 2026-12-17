@@ -9,6 +9,18 @@ When running examples from here, consider the following:
 Clone this project, then from the source root, do `make install` and run `./example/example.sh` to try the
 example provided in [README.md](/README.md#working-example).
 
+### Powers of two
+
+From the repository root, compute 2 raised to the power of 128:
+
+```sh
+tcli utils echo -data 128 -format "$(cat examples/ipow2.jq)"
+```
+
+The expression multiplies by two repeatedly using arbitrary-size integer
+arithmetic, so the result retains all its digits. Replace `128` with any
+non-negative integer exponent.
+
 ### Add aws pubsub as a module
 See [extending support for custom commands](/examples/_pubsub/README.md)
 

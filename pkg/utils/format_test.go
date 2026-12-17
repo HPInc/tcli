@@ -110,3 +110,43 @@ func TestCompileJQParamsArePlainValues(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteFormatPreservesLargeIntegers(t *testing.T) {
+	param := `{"id":123456789012345678901234567890}`
+	tests := []struct {
+		name, input, expression, want string
+	}{
+		{"nested identity", `{"values":[9007199254740993,-123456789012345678901234567890,1.25]}`, `.`, `{"values":[9007199254740993,-123456789012345678901234567890,1.25]}`},
+		{"arithmetic", `{"id":123456789012345678901234567890}`, `.id + 1`, `123456789012345678901234567891`},
+		{"parameter arithmetic", `null`, `$params.value.id + 1`, `123456789012345678901234567891`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			old := os.Stdout
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.Stdout = w
+			defer func() { os.Stdout = old; r.Close() }()
+			err = WriteFormat([]byte(tc.input), common.Values{"value": &param}, tc.expression, false)
+			w.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(output); got != tc.want+"\n" {
+				t.Errorf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDecodeJSONRejectsMultipleValues(t *testing.T) {
+	if _, err := decodeJSON([]byte(`1 2`)); err == nil {
+		t.Fatal("expected an error for multiple JSON values")
+	}
+}

@@ -77,6 +77,7 @@ func call(m *parser.Method, err error) error {
 	// read from stdin and feed to commands
 	if hasStdin() {
 		input := json.NewDecoder(os.Stdin)
+		input.UseNumber()
 		var any common.Input
 		for err == nil {
 			err = input.Decode(&any)
