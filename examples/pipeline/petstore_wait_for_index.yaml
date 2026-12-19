@@ -1,0 +1,55 @@
+# Build the current code: make build (on arm64, such as a Raspberry Pi: make build ARCH=arm64)
+# Start the local server with a search index that lags 8 seconds behind writes:
+#   make local_server INDEX_DELAY=8s
+# Set PETSTORE_SERVER to its printed host:port, then run:
+# TCLI_CONFIG_ROOT=tools bin/tcli pipeline run examples/pipeline/petstore_wait_for_index.yaml
+#
+# addPet stores the pet at once, but findPetsByStatus only lists it once the
+# index catches up. wait_for_index polls every 2 seconds until the pet shows
+# up, and gives up after about 30 seconds. verbose logs each retry to stderr.
+# Start the server with INDEX_DELAY=40s to see the deadline fail the step.
+name: petstore-wait-for-index
+description: |
+  Wait for an API that indexes new data in the background, using validate to
+  say what "ready" means and retryStrategy to say how long to wait for it.
+
+variables:
+  petId: 5150
+  status: pending
+
+defaults:
+  scheme: http
+  server: ${{ env.PETSTORE_SERVER }}
+  basePath: /v2
+
+steps:
+- name: create
+  command: petstore pet addPet
+  retryCount: 0
+  body:
+    id: ${{ variables.petId }}
+    name: index-example
+    photoUrls: []
+    status: ${{ variables.status }}
+
+# validate decides when the search result is ready; a false result retries.
+# retryStrategy waits 2 seconds before each retry, and returns null to stop
+# once 30 seconds have passed. retryCount is only a backstop here: 20
+# retries of 2 seconds would outlast the 30-second deadline.
+- name: wait_for_index
+  command: petstore pet findPetsByStatus
+  dependsOn: [create]
+  params:
+    status: ${{ variables.status }}
+  validate: '.status_code == 200 and (.body | any(.id == ${{ variables.petId }}))'
+  retryCount: 20
+  retryStrategy: 'if .elapsed > 30 then null else 2 end'
+  verbose: true
+  format: '.[] | select(.id == ${{ variables.petId }}) | {petId: .id}'
+
+- name: cleanup
+  command: petstore pet deletePet
+  if: always()
+  retryCount: 0
+  params:
+    petId: ${{ variables.petId }}

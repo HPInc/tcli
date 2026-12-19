@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/hpinc/tcli/internal/retry"
 )
 
 // Validate runs all structural checks on a pipeline. It returns the first
@@ -29,6 +31,12 @@ func (p *Pipeline) Validate() error {
 		if p.Concurrency.MaxParallel < 0 {
 			return fmt.Errorf("pipeline: concurrency.maxParallel must be >= 0, got %d",
 				p.Concurrency.MaxParallel)
+		}
+	}
+
+	if p.Defaults != nil && p.Defaults.RetryStrategy != nil {
+		if _, err := retry.Compile(*p.Defaults.RetryStrategy); err != nil {
+			return fmt.Errorf("defaults: %w", err)
 		}
 	}
 
@@ -105,6 +113,9 @@ func validateStepShape(s *Step) error {
 	}
 	if s.Count < 0 {
 		return fmt.Errorf("step %q: count must be >= 0, got %d", s.Name, s.Count)
+	}
+	if _, err := retry.Compile(s.RetryStrategy); err != nil {
+		return fmt.Errorf("step %q: %w", s.Name, err)
 	}
 	return nil
 }

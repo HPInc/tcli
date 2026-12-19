@@ -5,6 +5,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -13,7 +14,10 @@ import (
 )
 
 func main() {
-	server := petstoretest.NewServer()
+	indexDelay := flag.Duration("index_delay", 0,
+		"how long after addPet a pet appears in findByStatus, e.g. 8s")
+	flag.Parse()
+	server := petstoretest.NewServerWithIndexDelay(*indexDelay)
 	defer server.Close()
 	fmt.Printf("Petstore listening at %s/v2\n", server.URL)
 	stop := make(chan os.Signal, 1)

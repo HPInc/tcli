@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/hpinc/tcli/pkg/utils"
+	"github.com/hpinc/tcli/internal/retry"
 )
 
 type TcpCommand struct {
@@ -27,7 +27,27 @@ func (c *TcpCommand) Init(p *ParseResult) Command {
 func (c *TcpCommand) doTcpRetry() error {
 	addr := fmt.Sprintf("%s", c.global.Server)
 	log.Debugf("Connecting to %s\n", addr)
-	utils.RetryWait(c.global.RetryCount, connect(c.global.Scheme, addr))
+	strategy, err := retry.Compile(c.global.RetryStrategy)
+	if err != nil {
+		return err
+	}
+	try := connect(c.global.Scheme, addr)
+	schedule := strategy.Start(c.global.RetryCount)
+	for !try() {
+		wait, again, err := schedule.Next(nil)
+		if err != nil {
+			return err
+		}
+		if !again {
+			// Exhausting retries is logged but not an error, as before.
+			log.Debugf("Could not connect to %s after %d attempt(s)\n", addr, schedule.Attempt()+1)
+			return nil
+		}
+		log.Debugf("Waiting %v..", wait)
+		if err := retry.Wait(wait, c.stop); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

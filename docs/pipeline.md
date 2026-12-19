@@ -34,6 +34,7 @@ defaults:                     # applied to every step; step-level overrides win
   verbose: <bool>
   ignoreErrors: <bool>
   retryCount: <int>
+  retryStrategy: <jqExpr>     # seconds to wait before each retry; see below
   validate: <jqExpr>
   parallelism: <int>          # see the Parallelism section below
   statusCode: <int|string>
@@ -73,6 +74,7 @@ steps:                        # ordered list; execution order is a DAG derived
     parallelism: <int>        # unset or 1 = sequential; N>1 = N workers;
                               #   0 = auto (GOMAXPROCS, matches CLI -parallel)
     retryCount: <int>
+    retryStrategy: <jqExpr>   # seconds to wait before each retry, or null to stop
     validate: <jqExpr>        # retry HTTP responses until validation succeeds
     ignoreErrors: <bool>
     statusCode: <int|string>
@@ -88,6 +90,25 @@ the step overrides the default.
 See [result validation](build_and_run.md#result-validation) and
 [HTTP validation](build_and_run.md#http-response-validation) for the input
 shapes, status handling, and retry semantics.
+
+`retryStrategy` sets the wait before each retry, using the same fields as the
+CLI's [`-retry_strategy`](build_and_run.md#retry-strategy). It may be set in
+`defaults` or on a step, and is checked when the pipeline loads. It does not
+support `${{ }}`. `retryCount` stays the most retries allowed. For an API
+that takes a while to index new data:
+
+```yaml
+- name: wait-for-index
+  command: petstore pet getPetById
+  params: {petId: 1}
+  validate: '.status_code == 200'
+  retryCount: 30
+  retryStrategy: 'if .elapsed > 120 then null else 5 end'
+```
+
+[`examples/pipeline/petstore_wait_for_index.yaml`](/examples/pipeline/petstore_wait_for_index.yaml)
+runs this against the local server started with an index delay
+(`make local_server INDEX_DELAY=8s`).
 
 ### Wiring: `inputFrom` vs `${{ steps.*.outputs.* }}`
 
@@ -133,8 +154,9 @@ The following tcli control flags MUST be set via top-level `camelCase` step
 fields (or under `defaults:`), NOT inside `params:`. The loader rejects them
 under `params:` to prevent two spellings for the same setting:
 
-`format`, `count`, `parallelism`, `verbose`, `retryCount`, `ignoreErrors`,
-`statusCode`, `basePath`, `scheme`, `server`, `jwt`, `validate`.
+`format`, `count`, `parallelism`, `verbose`, `retryCount`, `retryStrategy`,
+`ignoreErrors`, `statusCode`, `basePath`, `scheme`, `server`, `jwt`,
+`validate`.
 
 Everything else under `params:` maps directly to a swagger operation
 parameter, using the parameter name as declared in the spec.

@@ -11,7 +11,7 @@ go build -o bin/tcli \
 FROM alpine:3.25.1
 
 # temporary till upstream base update
-RUN apk add --no-cache 'busybox=1.38.0-r10'
+RUN apk add --no-cache 'busybox=1.38.0-r13'
 
 # make tcli available in path
 COPY --from=builder /go/src/tcli/bin/tcli /usr/local/bin/tcli

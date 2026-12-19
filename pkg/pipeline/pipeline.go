@@ -32,13 +32,15 @@ type StepDefaults struct {
 	Verbose      *bool   `yaml:"verbose,omitempty"`
 	IgnoreErrors *bool   `yaml:"ignoreErrors,omitempty"`
 	RetryCount   *int    `yaml:"retryCount,omitempty"`
-	Parallelism  *int    `yaml:"parallelism,omitempty"`
-	StatusCode   *string `yaml:"statusCode,omitempty"`
-	BasePath     *string `yaml:"basePath,omitempty"`
-	Scheme       *string `yaml:"scheme,omitempty"`
-	Server       *string `yaml:"server,omitempty"`
-	Jwt          *string `yaml:"jwt,omitempty"`
-	Doc          *string `yaml:"doc,omitempty"`
+	// RetryStrategy is a jq expression for the wait before each retry.
+	RetryStrategy *string `yaml:"retryStrategy,omitempty"`
+	Parallelism   *int    `yaml:"parallelism,omitempty"`
+	StatusCode    *string `yaml:"statusCode,omitempty"`
+	BasePath      *string `yaml:"basePath,omitempty"`
+	Scheme        *string `yaml:"scheme,omitempty"`
+	Server        *string `yaml:"server,omitempty"`
+	Jwt           *string `yaml:"jwt,omitempty"`
+	Doc           *string `yaml:"doc,omitempty"`
 }
 
 type Step struct {
@@ -56,39 +58,43 @@ type Step struct {
 	ContinueOnError bool     `yaml:"continueOnError,omitempty"`
 	If              string   `yaml:"if,omitempty"`
 
-	Count        int     `yaml:"count,omitempty"`
-	Parallelism  *int    `yaml:"parallelism,omitempty"`
-	RetryCount   *int    `yaml:"retryCount,omitempty"`
-	IgnoreErrors *bool   `yaml:"ignoreErrors,omitempty"`
-	StatusCode   string  `yaml:"statusCode,omitempty"`
-	Verbose      *bool   `yaml:"verbose,omitempty"`
-	Validate     string  `yaml:"validate,omitempty"`
-	BasePath     *string `yaml:"basePath,omitempty"`
-	Scheme       *string `yaml:"scheme,omitempty"`
-	Server       *string `yaml:"server,omitempty"`
-	Jwt          *string `yaml:"jwt,omitempty"`
+	Count       int  `yaml:"count,omitempty"`
+	Parallelism *int `yaml:"parallelism,omitempty"`
+	RetryCount  *int `yaml:"retryCount,omitempty"`
+	// RetryStrategy is a jq expression for the wait before each retry.
+	RetryStrategy string  `yaml:"retryStrategy,omitempty"`
+	IgnoreErrors  *bool   `yaml:"ignoreErrors,omitempty"`
+	StatusCode    string  `yaml:"statusCode,omitempty"`
+	Verbose       *bool   `yaml:"verbose,omitempty"`
+	Validate      string  `yaml:"validate,omitempty"`
+	BasePath      *string `yaml:"basePath,omitempty"`
+	Scheme        *string `yaml:"scheme,omitempty"`
+	Server        *string `yaml:"server,omitempty"`
+	Jwt           *string `yaml:"jwt,omitempty"`
 }
 
 // reservedParamKeys are pipeline-schema control fields that must not appear
 // under a step's params: map. See "Reserved keys" in docs/pipeline.md.
 var reservedParamKeys = map[string]struct{}{
-	"format":       {},
-	"count":        {},
-	"parallelism":  {},
-	"verbose":      {},
-	"retryCount":   {},
-	"ignoreErrors": {},
-	"statusCode":   {},
-	"basePath":     {},
-	"scheme":       {},
-	"server":       {},
-	"jwt":          {},
-	"validate":     {},
+	"format":        {},
+	"count":         {},
+	"parallelism":   {},
+	"verbose":       {},
+	"retryCount":    {},
+	"retryStrategy": {},
+	"ignoreErrors":  {},
+	"statusCode":    {},
+	"basePath":      {},
+	"scheme":        {},
+	"server":        {},
+	"jwt":           {},
+	"validate":      {},
 	// snake_case forms of the same flags, in case a user types them
 	// out of habit from the CLI.
-	"parallel":      {}, // the CLI flag -parallel maps to parallelism > 1
-	"retry_count":   {},
-	"ignore_errors": {},
-	"status_code":   {},
-	"base_path":     {},
+	"parallel":       {}, // the CLI flag -parallel maps to parallelism > 1
+	"retry_count":    {},
+	"retry_strategy": {},
+	"ignore_errors":  {},
+	"status_code":    {},
+	"base_path":      {},
 }

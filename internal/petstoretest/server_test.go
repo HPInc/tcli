@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Sanity tests for the fake server. These run every time (no gate) because
@@ -105,4 +106,32 @@ func doJSON(t *testing.T, base, method, path, body string) map[string]any {
 		t.Fatalf("decode %s %s: %v (body=%q)", method, path, err, buf.String())
 	}
 	return out
+}
+
+func TestServer_IndexDelayHidesNewPetFromSearch(t *testing.T) {
+	const delay = 300 * time.Millisecond
+	srv := NewServerWithIndexDelay(delay)
+	defer srv.Close()
+	base := srv.URL + "/v2"
+	do(t, base, "POST", "/pet", `{"id":7,"name":"late","status":"pending"}`).Body.Close()
+
+	count := func() int {
+		resp := do(t, base, "GET", "/pet/findByStatus?status=pending", "")
+		defer resp.Body.Close()
+		var pets []map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&pets); err != nil {
+			t.Fatal(err)
+		}
+		return len(pets)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("findByStatus listed %d pets before the index delay", n)
+	}
+	if got := doJSON(t, base, "GET", "/pet/7", ""); got["name"] != "late" {
+		t.Fatalf("getPetById should see the pet at once, got %v", got)
+	}
+	time.Sleep(delay)
+	if n := count(); n != 1 {
+		t.Fatalf("findByStatus listed %d pets after the index delay, want 1", n)
+	}
 }

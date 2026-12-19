@@ -139,8 +139,10 @@ Usage of wait_for_server:
         Ignore errors
   -parallel
         Do runs in parallel
-  -retry_count uint
+  -retry_count int
         Number of retries on failure (default 10)
+  -retry_strategy string
+        jq expression giving the seconds to wait before each retry, or null to stop (default .attempt)
   -scheme string
         Scheme (default "tcp")
   -server string
@@ -209,8 +211,8 @@ tcli utils echo -data '{"id":1}' -validate '.id == 1' -format '{petId: .id}'
 
 For those commands, a JSON result is passed directly to jq (including arrays,
 scalars, and null). Non-JSON and empty results are passed as strings. A false
-result retries the operation using `-retry_count` and the existing incremental
-HTTP-style delay. With `-validate`, tcli prints an accepted result to stdout
+result retries the operation using `-retry_count`, waiting as set by
+[`-retry_strategy`](#retry-strategy). With `-validate`, tcli prints an accepted result to stdout
 and applies `-format` if supplied. If validation fails, tcli reports the final
 rejected result and the validation error on stderr. An extension error ends
 the call immediately. A retry reruns the operation, so consider idempotency
@@ -236,8 +238,9 @@ JSON values are available as `.body`; text and empty bodies are strings in
 `.body`. The expression must yield exactly one boolean. Invalid expressions,
 evaluation errors, and other results fail immediately.
 
-A false result retries with the existing HTTP backoff. Transport errors, 5xx
-responses and 429s are retried as usual (429 honours `Retry-After`) before jq
+A false result retries, waiting as set by [`-retry_strategy`](#retry-strategy).
+Transport errors, 5xx responses and 429s are retried as usual (a 429 waits at
+least its `Retry-After`) before jq
 runs; if retries run out on one of those statuses, tcli validates that final
 response.
 `-retry_count` counts retries after the first call, so `2` allows up to three
@@ -247,6 +250,49 @@ validation is set, it determines success instead of `-status_code`. `-format`
 uses the original response body of an accepted result.
 With `-v`, retry attempt numbers are logged to stderr, keeping stdout available
 for chaining.
+
+#### Retry strategy
+
+`-retry_strategy` is a jq expression that sets the wait before each retry. It
+applies to every retry: transport errors, 5xx and 429 responses, an unexpected
+`-status_code`, failed `-validate` checks, and `tcp` connection attempts.
+`-retry_count` stays the most retries allowed; the strategy can only stop
+sooner.
+
+The expression runs once before each retry, with this input:
+
+| Field | Meaning |
+|---|---|
+| `.attempt` | The retry about to happen: `1` for the first retry |
+| `.max_retries` | The `-retry_count` limit |
+| `.previous` | Seconds waited before the previous retry; `0` before the first |
+| `.elapsed` | Seconds since the first attempt started, including request time |
+| `.retry_after` | Seconds a 429 response asked for in `Retry-After`, otherwise `null` |
+
+It must produce exactly one result: the seconds to wait (`>= 0`, fractions
+allowed), or `null` to stop retrying. Any other result fails the command. A
+429 response always waits at least its `Retry-After`, whatever the strategy
+returns.
+
+```sh
+-retry_strategy '.attempt'                                # default: 1s, 2s, 3s... (55s over 10 retries)
+-retry_strategy '5'                                       # every 5 seconds
+-retry_strategy '[pow(2; .attempt), 30] | min'            # 2s, 4s, 8s... capped at 30s
+-retry_strategy 'if .elapsed > 120 then null else 5 end'  # every 5 seconds for about 2 minutes
+```
+
+For example, to wait for a record that takes time to be indexed, polling
+every 5 seconds for up to 2 minutes:
+
+```sh
+tcli petstore pet getPetById -petId 1 -retry_count 30 \
+  -validate '.status_code == 200' \
+  -retry_strategy 'if .elapsed > 120 then null else 5 end'
+```
+
+`.elapsed` is checked before each wait, so the last attempt can end up to one
+wait plus one request after the deadline. Each request keeps its own count
+and clock: with `-count` or records on stdin, every run starts at attempt 1.
 
 ### Packaging
 `make docker` will create a docker image.

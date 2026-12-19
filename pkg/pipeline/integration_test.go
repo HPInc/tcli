@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hpinc/tcli/internal/petstoretest"
 	"github.com/hpinc/tcli/pkg/pipeline"
@@ -246,6 +247,71 @@ steps:
 	}
 }
 
+// TestIntegration_RetryStrategy checks that retryStrategy reaches the step's
+// tcli process: with the default strategy, 50 retries would take over 20
+// minutes, but this one waits 0.5s twice and then stops.
+func TestIntegration_RetryStrategy(t *testing.T) {
+	integrationEnabled(t)
+	start := time.Now()
+	state, err := tryPipelineAgainst(t, `
+name: strategy
+defaults:
+  server: %s
+  scheme: http
+  retryCount: 50
+  retryStrategy: 'if .attempt > 2 then null else 0.5 end'
+steps:
+  - name: missing
+    command: petstore pet getPetById
+    params: {petId: 999}
+    validate: '.status_code == 200'
+`)
+	if err == nil {
+		t.Fatal("expected the run to fail")
+	}
+	if r := state.Get("missing"); r == nil || r.Status != pipeline.StatusFailed {
+		t.Fatalf("result = %+v", r)
+	}
+	if elapsed := time.Since(start); elapsed < time.Second || elapsed > 10*time.Second {
+		t.Fatalf("took %v, want two 0.5s waits", elapsed)
+	}
+}
+
+// TestIntegration_ExampleWaitForIndex runs the example pipeline against a
+// server whose search index lags by a second, so wait_for_index must retry.
+func TestIntegration_ExampleWaitForIndex(t *testing.T) {
+	integrationEnabled(t)
+	binary := tcliBinary(t)
+	const delay = time.Second
+	server := petstoretest.NewServerWithIndexDelay(delay)
+	t.Cleanup(server.Close)
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, _ := os.Getwd()
+	repoRoot := filepath.Join(cwd, "..", "..")
+	t.Setenv("TCLI_CONFIG_ROOT", filepath.Join(repoRoot, "tools"))
+	t.Setenv("PETSTORE_SERVER", u.Host)
+
+	p, err := pipeline.Load(filepath.Join(repoRoot, "examples", "pipeline", "petstore_wait_for_index.yaml"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	start := time.Now()
+	state, err := pipeline.NewExecutor(&pipeline.SubprocessRunner{Binary: binary}).Run(context.Background(), p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	assertSucceeded(t, state, "create", "wait_for_index", "cleanup")
+	if got := state.Get("wait_for_index").Records; len(got) != 1 || fmt.Sprint(got[0]["petId"]) != "5150" {
+		t.Fatalf("wait_for_index output = %v", got)
+	}
+	if elapsed := time.Since(start); elapsed < delay {
+		t.Fatalf("took %v; wait_for_index should have waited for the index", elapsed)
+	}
+}
+
 func TestIntegration_VerboseRetries(t *testing.T) {
 	integrationEnabled(t)
 	for _, tc := range []struct {
@@ -279,7 +345,7 @@ func TestIntegration_VerboseRetries(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("TCLI_CONFIG_ROOT", filepath.Join(cwd, "..", "..", "tools"))
-			args := []string{"petstore", "pet", "getPetById", "-petId", "1", "-server", u.Host, "-scheme", "http", "-retry_count", "1", "-format", "{petId:.id}"}
+			args := []string{"petstore", "pet", "getPetById", "-petId", "1", "-server", u.Host, "-scheme", "http", "-retry_count", "1", "-retry_strategy", "0", "-format", "{petId:.id}"}
 			if tc.validate {
 				args = append(args, "-validate", ".status_code == 200 and .id == 1")
 			}

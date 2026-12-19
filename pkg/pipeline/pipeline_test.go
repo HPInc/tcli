@@ -196,3 +196,44 @@ steps:
 		t.Fatalf("expected unknown-step error, got %v", err)
 	}
 }
+
+func TestRetryStrategy(t *testing.T) {
+	const tmpl = `
+name: retry
+defaults:
+  retryStrategy: '%s'
+steps:
+  - name: a
+    command: petstore pet getPetById
+  - name: b
+    command: petstore pet getPetById
+    retryStrategy: '%s'
+`
+	p, err := Parse([]byte(fmt.Sprintf(tmpl, "5", "if .elapsed > 120 then null else 5 end")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := withDefaults(p.Steps[0], p.Defaults).RetryStrategy; got != "5" {
+		t.Errorf("a: retryStrategy = %q, want the default", got)
+	}
+	if got := withDefaults(p.Steps[1], p.Defaults).RetryStrategy; !strings.HasPrefix(got, "if") {
+		t.Errorf("b: retryStrategy = %q, want the step's own", got)
+	}
+	for _, tc := range []struct{ name, defaults, step, want string }{
+		{"bad default", ".attempt +", "1", "defaults: retry_strategy"},
+		{"bad step", "1", ".attempt +", `step "b": retry_strategy`},
+		{"expressions are not interpolated", "1", "${{ variables.wait }}", "retry_strategy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Parse([]byte(fmt.Sprintf(tmpl, tc.defaults, tc.step))); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	for _, key := range []string{"retryStrategy", "retry_strategy"} {
+		yaml := fmt.Sprintf("name: r\nsteps:\n  - name: a\n    command: petstore pet getPetById\n    params:\n      %s: '5'\n", key)
+		if _, err := Parse([]byte(yaml)); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("%s under params: expected reserved-key error, got %v", key, err)
+		}
+	}
+}

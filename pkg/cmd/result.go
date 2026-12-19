@@ -23,12 +23,17 @@ func (c *CmdBase) runResult(runAttempt func() ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
-	for attempt := int64(0); ; attempt++ {
-		if attempt > 0 {
+	strategy, err := retry.Compile(c.global.RetryStrategy)
+	if err != nil {
+		return err
+	}
+	schedule := strategy.Start(c.global.RetryCount)
+	for {
+		if n := schedule.Attempt(); n > 0 {
 			if err := retry.CheckStop(c.stop); err != nil {
 				return err
 			}
-			log.Debugf("Command retry %d/%d", attempt, c.global.RetryCount)
+			log.Debugf("Command retry %d/%d", n, c.global.RetryCount)
 		}
 		body, err := runAttempt()
 		if err != nil {
@@ -41,10 +46,14 @@ func (c *CmdBase) runResult(runAttempt func() ([]byte, error)) error {
 		if valid {
 			return writeResult(body, c.p)
 		}
-		if attempt >= c.global.RetryCount {
-			return rejectResult(body, fmt.Errorf("%w after %d attempt(s)", utils.ErrValidationFailed, attempt+1))
+		wait, again, err := schedule.Next(nil)
+		if err != nil {
+			return rejectResult(body, err)
 		}
-		if err := retry.Wait(retry.Backoff(attempt), c.stop); err != nil {
+		if !again {
+			return rejectResult(body, fmt.Errorf("%w after %d attempt(s)", utils.ErrValidationFailed, schedule.Attempt()+1))
+		}
+		if err := retry.Wait(wait, c.stop); err != nil {
 			return err
 		}
 	}

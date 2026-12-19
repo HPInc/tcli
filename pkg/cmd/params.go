@@ -20,18 +20,20 @@ const StatusParam = "status_code"
 const GlobalFlags = "global"
 
 type GlobalResult struct {
-	Count       uint
-	RetryCount  int64
-	BasePath    string
-	Scheme      string
-	Server      string
-	Doc         string
-	Format      string
-	Validate    string
-	Verbose     bool
-	Parallel    bool
-	IgnoreError bool
-	Trace       bool
+	Count      uint
+	RetryCount int64
+	// RetryStrategy is a jq expression giving the wait before each retry.
+	RetryStrategy string
+	BasePath      string
+	Scheme        string
+	Server        string
+	Doc           string
+	Format        string
+	Validate      string
+	Verbose       bool
+	Parallel      bool
+	IgnoreError   bool
+	Trace         bool
 }
 
 type ParseResult struct {
@@ -121,6 +123,8 @@ func getGlobal(fs *flag.FlagSet, r *parser.Root) *GlobalResult {
 	fs.StringVar(&g.Format, "format", "", "json format")
 	fs.StringVar(&g.Validate, "validate", "", "jq expression validating the command result")
 	fs.Int64Var(&g.RetryCount, "retry_count", 10, "Number of retries on failure")
+	fs.StringVar(&g.RetryStrategy, "retry_strategy", "",
+		"jq expression giving the seconds to wait before each retry, or null to stop (default .attempt)")
 	fs.StringVar(&g.Scheme, "scheme", getScheme(r), "Scheme")
 	fs.StringVar(&g.Server, "server", getHost(r), "Server")
 	fs.UintVar(&g.Count, "count", 1, "Number of times to repeat command")

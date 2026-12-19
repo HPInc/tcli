@@ -35,6 +35,8 @@ type Client struct {
 	Validate func(status int, body []byte) (bool, error)
 	// Stop, when closed, cancels any further retries.
 	Stop <-chan struct{}
+	// Strategy sets the wait before each retry; nil uses the default.
+	Strategy *retry.Strategy
 }
 
 // no friction wrapper
@@ -86,29 +88,38 @@ func (c *Client) doRequest(url, method string, body io.Reader) (*http.Response, 
 // ErrValidationFailed indicates that the final response did not satisfy validation.
 var ErrValidationFailed = errors.New("response validation failed")
 
-// RetriableDo sends req, retrying transport errors, 5xx, 429 (honouring
-// Retry-After), an unexpected StatusCode and, when Validate is set, responses
-// it rejects. All of these share the MaxRetry budget. Status rules apply
-// first; Validate sees a response once no status rule wants a retry, or once
-// the budget is spent. Retries stop early when Stop is closed.
+// RetriableDo sends req, retrying transport errors, 5xx, 429 (waiting at
+// least Retry-After), an unexpected StatusCode and, when Validate is set,
+// responses it rejects. All of these share the MaxRetry budget, and Strategy
+// sets the wait before each retry. Status rules apply first; Validate sees a
+// response once no status rule wants a retry, or once retrying has stopped.
+// Retries stop early when Stop is closed or Strategy produces null.
 func (c *Client) RetriableDo(req *http.Request) (*http.Response, error) {
 	logger := config.GetLogger()
 	logger.HttpRequest(req)
-	for i := int64(0); ; i++ {
-		if i > 0 {
+	schedule := c.Strategy.Start(c.MaxRetry)
+	for {
+		if n := schedule.Attempt(); n > 0 {
 			if err := retry.CheckStop(c.Stop); err != nil {
 				return nil, err
 			}
 			if err := rewindBody(req); err != nil {
 				return nil, err
 			}
-			logger.Debugf("HTTP retry %d/%d", i, c.MaxRetry)
+			logger.Debugf("HTTP retry %d/%d", n, c.MaxRetry)
 		}
 		// #nosec G704 -- request target is intentionally provided by CLI input.
 		resp, err := c.HttpClient.Do(req)
-		canRetry := i < c.MaxRetry
-		wait, retryable := c.retryDelay(logger, i, resp, err)
-		if !retryable || !canRetry {
+		retryAfter, retryable := c.retryReason(logger, resp, err)
+		wait, again := time.Duration(0), false
+		if retryable {
+			var nextErr error
+			if wait, again, nextErr = schedule.Next(retryAfter); nextErr != nil {
+				closeBody(resp)
+				return nil, nextErr
+			}
+		}
+		if !again {
 			if err != nil || c.Validate == nil {
 				return resp, err
 			}
@@ -116,17 +127,32 @@ func (c *Client) RetriableDo(req *http.Request) (*http.Response, error) {
 			if err != nil || valid {
 				return resp, err
 			}
-			if !canRetry {
-				return resp, fmt.Errorf("%w after %d attempt(s)", ErrValidationFailed, i+1)
+			if retryable {
+				return resp, c.validationFailed(schedule)
+			}
+			if wait, again, err = schedule.Next(nil); err != nil {
+				closeBody(resp)
+				return nil, err
+			}
+			if !again {
+				return resp, c.validationFailed(schedule)
 			}
 			logger.Debugf("validation failed, retriable.\n")
 		}
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
+		closeBody(resp)
 		if err := retry.Wait(wait, c.Stop); err != nil {
 			return nil, err
 		}
+	}
+}
+
+func (c *Client) validationFailed(schedule *retry.Schedule) error {
+	return fmt.Errorf("%w after %d attempt(s)", ErrValidationFailed, schedule.Attempt()+1)
+}
+
+func closeBody(resp *http.Response) {
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
 	}
 }
 
@@ -161,10 +187,10 @@ func (c *Client) validate(resp *http.Response) (bool, error) {
 	return c.Validate(resp.StatusCode, body)
 }
 
-// retryDelay reports whether a status rule asks for a retry, and how long to wait.
-func (c *Client) retryDelay(logger *config.Log,
-	i int64, resp *http.Response, err error) (time.Duration, bool) {
-	wait := retry.Backoff(i)
+// retryReason reports whether a status rule asks for a retry, and the delay
+// the server asked for, if any.
+func (c *Client) retryReason(logger *config.Log,
+	resp *http.Response, err error) (*time.Duration, bool) {
 	statusCode := 0
 	if resp != nil {
 		statusCode = resp.StatusCode
@@ -175,15 +201,16 @@ func (c *Client) retryDelay(logger *config.Log,
 	case statusCode == 0 || statusCode >= 500:
 		logger.Debugf("status = %d, retriable.\n", statusCode)
 	case statusCode == http.StatusTooManyRequests:
-		wait = getRetryAfterHeaderValue(resp)
+		wait := getRetryAfterHeaderValue(resp)
 		logger.Debugf("status = %d, retry_after = %v, retriable.\n", statusCode, wait)
+		return &wait, true
 	case c.StatusCode > 0 && statusCode != c.StatusCode:
 		// allow for an override to wait for a specific code
 		logger.Debugf("status = %d, retrying till %d.\n", statusCode, c.StatusCode)
 	default:
-		return wait, false
+		return nil, false
 	}
-	return wait, true
+	return nil, true
 }
 
 // get the retry-after header value in seconds

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // Pet mirrors the minimal shape addPet accepts and getPetById returns.
@@ -38,7 +39,18 @@ type apiResponse struct {
 // under `/v2/`. Callers must call Close(). Each server has its own
 // in-memory store, so tests are isolated from one another.
 func NewServer() *httptest.Server {
-	st := &store{pets: make(map[int64]*Pet)}
+	return NewServerWithIndexDelay(0)
+}
+
+// NewServerWithIndexDelay is NewServer for an API whose search index lags
+// behind its writes: findByStatus lists a pet only once delay has passed
+// since addPet stored it. getPetById still sees the pet at once.
+func NewServerWithIndexDelay(delay time.Duration) *httptest.Server {
+	st := &store{
+		pets:       make(map[int64]*Pet),
+		indexedAt:  make(map[int64]time.Time),
+		indexDelay: delay,
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v2/pet", st.addPet)
 	mux.HandleFunc("GET /v2/pet/findByStatus", st.findByStatus)
@@ -52,6 +64,9 @@ func NewServer() *httptest.Server {
 type store struct {
 	mu   sync.Mutex
 	pets map[int64]*Pet
+	// indexedAt is when findByStatus starts listing each pet.
+	indexedAt  map[int64]time.Time
+	indexDelay time.Duration
 }
 
 func (s *store) addPet(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +85,7 @@ func (s *store) addPet(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	s.pets[pet.ID] = &pet
+	s.indexedAt[pet.ID] = time.Now().Add(s.indexDelay)
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, pet)
 }
@@ -104,6 +120,7 @@ func (s *store) deletePet(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	delete(s.pets, id)
+	delete(s.indexedAt, id)
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, apiResponse{
 		Code: 200, Type: "unknown", Message: idStr,
@@ -116,7 +133,11 @@ func (s *store) findByStatus(w http.ResponseWriter, r *http.Request) {
 	// Always return [] (never null) so the pipeline runner's array-flatten
 	// logic sees a well-formed JSON array even when no pets match.
 	out := make([]*Pet, 0, len(s.pets))
-	for _, p := range s.pets {
+	now := time.Now()
+	for id, p := range s.pets {
+		if now.Before(s.indexedAt[id]) {
+			continue // not indexed yet
+		}
 		if want == "" || p.Status == want {
 			out = append(out, p)
 		}

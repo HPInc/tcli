@@ -273,6 +273,9 @@ func mergeDefaults(s *Step, d *StepDefaults) {
 	if s.RetryCount == nil {
 		s.RetryCount = d.RetryCount
 	}
+	if s.RetryStrategy == "" && d.RetryStrategy != nil {
+		s.RetryStrategy = *d.RetryStrategy
+	}
 	if s.Parallelism == nil {
 		s.Parallelism = d.Parallelism
 	}

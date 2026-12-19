@@ -74,8 +74,12 @@ ci_clean: clean
 install: build
 	./tools/install.sh
 
+# INDEX_DELAY makes findPetsByStatus list a new pet only after a delay,
+# e.g. make local_server INDEX_DELAY=8s
+INDEX_DELAY ?= 0s
+
 local_server:
-	go run examples/_local_server/main.go
+	go run examples/_local_server/main.go -index_delay $(INDEX_DELAY)
 
 .PHONY: all build vet imports tidy sanity lint gosec docker trivy clean install
 .SILENT:

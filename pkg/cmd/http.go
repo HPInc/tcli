@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/hpinc/tcli/internal/retry"
 	"github.com/hpinc/tcli/pkg/common"
 	"github.com/hpinc/tcli/pkg/utils"
 )
@@ -63,6 +64,9 @@ func (c *HttpCommand) http() error {
 
 	client := utils.RetriableClient(int64(p.Global.RetryCount))
 	client.Stop = c.Stop()
+	if client.Strategy, err = retry.Compile(p.Global.RetryStrategy); err != nil {
+		return err
+	}
 	if p.Global.Validate != "" {
 		if client.Validate, err = compileResponseValidator(p.Global.Validate, p.Values); err != nil {
 			return err

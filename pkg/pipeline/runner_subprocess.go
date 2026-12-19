@@ -127,6 +127,9 @@ func BuildArgs(s *Step) ([]string, error) {
 	if s.RetryCount != nil {
 		args = append(args, "-retry_count", strconv.Itoa(*s.RetryCount))
 	}
+	if s.RetryStrategy != "" {
+		args = append(args, "-retry_strategy", s.RetryStrategy)
+	}
 	if s.IgnoreErrors != nil && *s.IgnoreErrors {
 		args = append(args, "-ignore_errors")
 	}

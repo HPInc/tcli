@@ -303,16 +303,17 @@ func TestBuildArgs_Mapping(t *testing.T) {
 	pll := 8
 	verb := true
 	s := &Step{
-		Name:        "x",
-		Command:     "petstore pet addPet",
-		Format:      "{petId:.id}",
-		StatusCode:  "200",
-		Count:       5,
-		RetryCount:  &rc,
-		Parallelism: &pll,
-		Verbose:     &verb,
-		Params:      map[string]any{"petId": 42},
-		Body:        map[string]any{"id": 42, "name": "fido"},
+		Name:          "x",
+		Command:       "petstore pet addPet",
+		Format:        "{petId:.id}",
+		StatusCode:    "200",
+		Count:         5,
+		RetryCount:    &rc,
+		RetryStrategy: "5",
+		Parallelism:   &pll,
+		Verbose:       &verb,
+		Params:        map[string]any{"petId": 42},
+		Body:          map[string]any{"id": 42, "name": "fido"},
 	}
 	args, err := BuildArgs(s)
 	if err != nil {
@@ -325,6 +326,7 @@ func TestBuildArgs_Mapping(t *testing.T) {
 		"-status_code 200",
 		"-count 5",
 		"-retry_count 3",
+		"-retry_strategy 5",
 		"-v",
 		"-parallel",
 		"-body ",

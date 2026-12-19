@@ -87,6 +87,7 @@ func TestValidateHTTPRetries(t *testing.T) {
 			}
 			client := utils.RetriableClient(int64(tc.retries))
 			client.Validate = validator
+			client.Strategy = noWait(t)
 			resp, err := client.Get(server.URL)
 			if errors.Is(err, utils.ErrValidationFailed) != tc.wantErr || (err != nil && !tc.wantErr) {
 				t.Fatalf("error=%v", err)
@@ -130,6 +131,7 @@ func TestValidateRequestBodyReplayAndRateLimit(t *testing.T) {
 	}
 	client := utils.RetriableClient(1)
 	client.Validate = validator
+	client.Strategy = noWait(t)
 	resp, err := client.Post(server.URL, strings.NewReader(`{"id":1}`))
 	if err != nil || calls != 2 {
 		t.Fatalf("calls=%d error=%v", calls, err)
@@ -292,7 +294,7 @@ func TestResultExtensionValidationRetries(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p := &ParseResult{Global: &GlobalResult{Validate: tc.expr, RetryCount: int64(tc.retries)}}
+			p := &ParseResult{Global: &GlobalResult{Validate: tc.expr, RetryCount: int64(tc.retries), RetryStrategy: "0"}}
 			calls := 0
 			var base CmdBase
 			base.InitResult(p, func() ([]byte, error) {
@@ -335,7 +337,7 @@ func TestResultExtensionFormatsOnlyFinalAttempt(t *testing.T) {
 	os.Stdout = writer
 	defer func() { os.Stdout = original; reader.Close() }()
 	calls := 0
-	p := &ParseResult{Global: &GlobalResult{Validate: ".id == 2", RetryCount: 1, Format: "{petId:.id}"}}
+	p := &ParseResult{Global: &GlobalResult{Validate: ".id == 2", RetryCount: 1, RetryStrategy: "0", Format: "{petId:.id}"}}
 	var base CmdBase
 	base.InitResult(p, func() ([]byte, error) {
 		calls++
